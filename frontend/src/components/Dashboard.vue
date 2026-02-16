@@ -5,14 +5,13 @@ import * as OTPAuth from 'otpauth';
 import axios from 'axios';
 
 const props = defineProps(['session']);
-const emit = defineEmits(['logout']);
-
-const API_URL = import.meta.env.VITE_API_BASE_URL;
 const tokens = ref([]);
-const searchQuery = ref('');
-const showAddModal = ref(false);
 const timeRemaining = ref(30);
 const visibleTokens = ref({});
+
+const API_URL = import.meta.env.VITE_API_BASE_URL;
+const searchQuery = ref('');
+const showAddModal = ref(false);
 const message = ref('');
 
 // Form fields
@@ -24,6 +23,29 @@ const newSecret = ref({
   tags: '', 
   category: 'Personal' 
 });
+
+const decryptVault = async () => {
+  console.log("Session state:", { 
+    hasKey: !!props.session?.masterKey, 
+    hasData: !!props.session?.encryptedData 
+  });
+  // Check if we actually have the key and the data
+  if (props.session?.masterKey && props.session?.encryptedData) {
+    try {
+      console.log("Attempting decryption...");
+      const decryptedBuf = await decryptData(
+        props.session.encryptedData,
+        props.session.masterKey
+      );
+      const decodedString = new TextDecoder().decode(decryptedBuf);
+      tokens.value = JSON.parse(decodedString);
+    } catch (e) {
+      console.error("Decryption failed:", e);
+    }
+  } else {
+    console.log("Waiting for session data to be ready...");
+  }
+};
 
 // --- URI Parsing Logic ---
 watch(otpUri, (val) => {
@@ -45,6 +67,12 @@ watch(otpUri, (val) => {
     }
   }
 });
+
+watch(() => props.session, (newVal) => {
+  if (newVal?.masterKey) {
+    decryptVault();
+  }
+}, { immediate: true, deep: true });
 
 // --- Search & Filter ---
 const filteredTokens = computed(() => {
@@ -70,19 +98,13 @@ const copyToClipboard = (text) => {
 };
 
 // --- Lifecycle Hooks ---
-onMounted(async () => {
-  // Start Timer
+onMounted(() => {
   setInterval(() => {
     timeRemaining.value = 30 - (Math.floor(Date.now() / 1000) % 30);
   }, 1000);
-
-  // Decrypt Vault
-  if (props.session.encryptedData) {
-    try {
-      const decryptedBuf = await decryptData(props.session.encryptedData, props.session.masterKey);
-      tokens.value = JSON.parse(new TextDecoder().decode(decryptedBuf));
-    } catch (e) { console.error(e); }
-  }
+  
+  // Fallback for mount
+  decryptVault();
 });
 
 // --- Save & Sync ---

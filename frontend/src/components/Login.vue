@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import axios from 'axios';
+import { saveSessionKey } from '../crypto/session';
 
 const email = ref('');
 const password = ref('');
@@ -58,8 +59,9 @@ const handleLogin = async () => {
 
     // 5. Import the Master Key for future use (encrypting/decrypting the actual tokens)
     const masterKey = await window.crypto.subtle.importKey(
-      "raw", decryptedMasterKeyRaw, "AES-GCM", false, ["encrypt", "decrypt"]
+      "raw", decryptedMasterKeyRaw, "AES-GCM", true, ["encrypt", "decrypt"]
     );
+    await saveSessionKey(masterKey)
 
     message.value = "Login Successful! Vault Unlocked.";
 
@@ -80,9 +82,9 @@ const handleLogin = async () => {
 <template>
   <div class="login-container">
     <h2>Unlock Your Vault</h2>
-    <input v-model="email" type="email" placeholder="Email" />
-    <input v-model="password" type="password" placeholder="Master Password" />
-    <button @click="handleLogin">Login</button>
+    <input v-model="email" type="email" placeholder="Email"  @keyup.enter="handleLogin"/>
+    <input v-model="password" type="password" placeholder="Master Password"  @keyup.enter="handleLogin"/>
+    <button @click="handleLogin" @keyup.enter="handleLogin">Login</button>
     <p>{{ message }}</p>
   </div>
 </template>

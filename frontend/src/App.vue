@@ -1,17 +1,81 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, onMounted } from 'vue';
 import Signup from './components/Signup.vue';
 import Login from './components/Login.vue';
 import Dashboard from './components/Dashboard.vue';
+import { clearSession, getSessionKey } from './crypto/session';
+import { encryptData } from './crypto/engine';
 
 const currentView = ref('login');
 
 const userSession = ref(null);
+const timeoutMinutes = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 10;
+const SESSION_TIMEOUT = timeoutMinutes * 60 * 1000; // 10 minutes in ms
 
 const handleLoginSuccess = (data) => {
+  const expiry = Date.now() + SESSION_TIMEOUT;
   userSession.value = data;
+  
+  // Save to sessionStorage (Note: we can't save the CryptoKey object directly, 
+  // so we'll just keep the login state alive for now. 
+  // For true persistence of the Key, we'd need to re-derive it or use IndexedDB)
+  sessionStorage.setItem('auth_expiry', expiry.toString());
+  sessionStorage.setItem('user_id', data.userId);
+  sessionStorage.setItem('enc_data', data.encryptedData);
+  
   currentView.value = 'dashboard';
-}
+};
+
+const checkSession = async () => {
+  const expiry = sessionStorage.getItem('auth_expiry');
+  const userId = sessionStorage.getItem('user_id');
+  const encData = sessionStorage.getItem('enc_data');
+
+  if (expiry && Date.now() < parseInt(expiry)) {
+    const savedKey = await getSessionKey();
+
+    if (savedKey && userId) {
+      userSession.value = {
+        userId: userId,
+        masterKey: savedKey,
+        encryptedData: encData || ""
+      }
+      currentView.value = 'dashboard';
+      return;
+    }
+  }
+  // if we get here, session is invalid or key is missing
+  await logout();
+};
+
+onMounted(() => {
+  checkSession();
+});
+
+const logout = async () => {
+  console.log("Logging out...");
+  // 1. Clear memory state immediately
+  userSession.value = null;
+  currentView.value = 'login';
+  
+  // 2. Clear storage and wait for it to finish
+  try {
+    await clearSession(); 
+    sessionStorage.clear(); // Extra safety
+    console.log("Storage cleared");
+  } catch (err) {
+    console.error("Cleanup failed:", err);
+  }
+};
+
+setInterval(() => {
+  const expiry = sessionStorage.getItem('auth_expiry');
+  if (expiry && Date.now() > parseInt(expiry)) {
+    alert("Session expired for your security.");
+    logout();
+  }
+}, 10000);
+
 </script>
 
 <template>
@@ -22,7 +86,7 @@ const handleLoginSuccess = (data) => {
         <button @click="currentView = 'signup'">Signup</button>
         <button @click="currentView = 'login'">Login</button>
       </div>
-      <button v-else @click="userSession = null; currentView = 'login'">Logout</button>
+      <button v-else @click="logout">Logout</button>
     </header>
 
     <main>
