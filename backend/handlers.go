@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -58,6 +59,7 @@ func LoginHandler(c *gin.Context) {
 	}
 	c.ShouldBindJSON(&req)
 
+	fmt.Printf("Received %s: %s\n", req.Email, req.PasswordHash)
 	var userID int
 	var dbHash string
 	err := DB.QueryRow("SELECT id, password_hash FROM users WHERE email = ?", req.Email).Scan(&userID, &dbHash)
