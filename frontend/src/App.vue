@@ -82,11 +82,24 @@ setInterval(() => {
   <div id="app-container">
     <header>
       <h1>ZeroPass 2FA</h1>
-      <div v-if="!userSession">
+      <div v-if="!userSession" class="auth-actions">
         <button @click="currentView = 'signup'">Signup</button>
         <button @click="currentView = 'login'">Login</button>
       </div>
-      <button v-else @click="logout">Logout</button>
+      <button v-else @click="logout" class="logout-btn">
+        <svg
+          class="logout-icon"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path
+            d="M16 17v-2h-6v-6h6V7l5 5-5 5ZM3 4h9v2H5v12h7v2H3V4Z"
+            fill="currentColor"
+          />
+        </svg>
+        <span>Logout</span>
+      </button>
     </header>
 
     <main>
@@ -106,5 +119,36 @@ setInterval(() => {
 </template>
 
 <style scoped>
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+header h1 {
+  margin: 0;
+}
+
+.auth-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #cfd9ea;
+  border-radius: 10px;
+  background: #fff;
+  padding: 9px 13px;
+  color: #213d6b;
+  cursor: pointer;
+}
+
+.logout-icon {
+  width: 16px;
+  height: 16px;
+}
 
 </style>
