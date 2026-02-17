@@ -36,3 +36,48 @@ export async function decryptData(b64Data, key) {
     const decryptedBuf = await window.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
     return decryptedBuf;
 }
+
+/**
+ * Derives the "Auth Hash" sent to the backend. 
+ * This ensures the server never sees the raw password.
+ */
+export async function deriveAuthHash(password, saltBuf) {
+    const authKeyBase = await window.crypto.subtle.importKey(
+        "raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]
+    );
+
+    const authDerivedBits = await window.crypto.subtle.deriveBits(
+        { name: "PBKDF2", salt: saltBuf, iterations: 600000, hash: "SHA-256" },
+        authKeyBase,
+        256
+    );
+
+    return bufToB64(new Uint8Array(authDerivedBits));
+}
+
+/**
+ * Generates a new random Master Key and wraps (encrypts) it 
+ * using the provided Storage Key.
+ */
+export async function generateAndWrapMasterKey(storageKey) {
+    // 1. Generate a new random 256-bit Master Key
+    const masterKeyRaw = window.crypto.getRandomValues(new Uint8Array(32));
+
+    // 2. Encrypt (Wrap) the Master Key using the Storage Key
+    const iv = window.crypto.getRandomValues(new Uint8Array(12));
+    const encryptedMasterKey = await window.crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: iv },
+        storageKey,
+        masterKeyRaw
+    );
+
+    // 3. Combine IV and Ciphertext for storage
+    const combined = new Uint8Array(iv.length + encryptedMasterKey.byteLength);
+    combined.set(iv);
+    combined.set(new Uint8Array(encryptedMasterKey), iv.length);
+
+    return {
+        masterKeyRaw, // To be used immediately to encrypt the empty initial vault
+        encryptedKeyB64: bufToB64(combined) // To be sent to the backend
+    };
+}

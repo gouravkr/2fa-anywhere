@@ -1,6 +1,13 @@
 <script setup>
 import { ref } from 'vue';
 import axios from 'axios';
+import {
+  deriveAuthHash,
+  deriveStorageKey,
+  generateAndWrapMasterKey,
+  bufToB64,
+  encryptData
+} from '../crypto/engine';
 
 const email = ref('');
 const password = ref('');
@@ -9,74 +16,41 @@ const API_URL = import.meta.env.VITE_API_BASE_URL;
 const emit = defineEmits(['success']);
 
 // Helper: Convert ArrayBuffer to Base64 (for sending to Go API)
-const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+// const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 
 const handleSignup = async () => {
   try {
-    // 1. Generate a random Salt (16 bytes)
     const salt = window.crypto.getRandomValues(new Uint8Array(16));
-    const saltBase64 = bufToB64(salt);
+    
+    // 1. Derive the keys locally
+    const storageKey = await deriveStorageKey(password.value, salt);
+    const authHash = await deriveAuthHash(password.value, salt);
 
-    // 2. Generate the "Master Key" (This is what actually encrypts your 2FA secrets)
-    const masterKey = await window.crypto.subtle.generateKey(
-      { name: "AES-GCM", length: 256 },
-      true, // extractable
-      ["encrypt", "decrypt"]
+    // 2. Generate and Encrypt the Master Key
+    const { masterKeyRaw, encryptedKeyB64 } = await generateAndWrapMasterKey(storageKey);
+
+    // 3. Import the raw Master Key to encrypt an initial empty vault []
+    const masterKey = await window.crypto.subtle.importKey(
+      "raw", masterKeyRaw, "AES-GCM", true, ["encrypt", "decrypt"]
     );
-    const rawMasterKey = await window.crypto.subtle.exportKey("raw", masterKey);
+    const initialData = await encryptData(new TextEncoder().encode("[]"), masterKey);
 
-    // 3. Derive a "Storage Key" from the User's Password
-    const encoder = new TextEncoder();
-    const baseKey = await window.crypto.subtle.importKey(
-      "raw", encoder.encode(password.value), "PBKDF2", false, ["deriveKey"]
-    );
-
-    const storageKey = await window.crypto.subtle.deriveKey(
-      {
-        name: "PBKDF2",
-        salt: salt,
-        iterations: 600000,
-        hash: "SHA-256",
-      },
-      baseKey,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["encrypt"]
-    );
-
-    // 4. Encrypt the Master Key using the Storage Key
-    const iv = window.crypto.getRandomValues(new Uint8Array(12));
-    const encryptedMasterKeyBuf = await window.crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: iv },
-      storageKey,
-      rawMasterKey
-    );
-
-    // Combine IV + Encrypted Data into one string for storage
-    const combinedKey = new Uint8Array(iv.length + encryptedMasterKeyBuf.byteLength);
-    combinedKey.set(iv);
-    combinedKey.set(new Uint8Array(encryptedMasterKeyBuf), iv.length);
-
-    // 5. Send to Go Backend
-    // Note: We send a hash of the password for authentication only.
-    // The server never sees the raw password or the storage key.
+    // 4. Send EVERYTHING to the backend
     await axios.post(`${API_URL}/signup`, {
       email: email.value,
-      password_hash: password.value, // In production, hash this locally first!
-      kdf_salt: saltBase64,
-      encrypted_key: bufToB64(combinedKey)
+      password_hash: authHash,      // Proves who you are
+      kdf_salt: bufToB64(salt),      // Needed to re-derive keys later
+      encrypted_key: encryptedKeyB64, // The "Locked Box" containing your Master Key
+      encrypted_data: initialData    // Your empty starting vault
     });
 
-    message.value = "Signup successful!";
-    setTimeout(() => {
-      emit('success')
-    }, 1500)
+    message.value = "Account created successfully!";
+    emit('success');
   } catch (err) {
     console.error(err);
-    message.value = "Signup failed: " + err.message;
+    message.value = "Signup failed.";
   }
 };
-
 
 </script>
 
