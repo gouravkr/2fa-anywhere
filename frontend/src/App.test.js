@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils';
 import App from './App.vue';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
+
 
 test('App re-hydrates session if valid data exists in storage', async () => {
     // Mock sessionStorage
@@ -28,3 +29,18 @@ test('App re-hydrates session if valid data exists in storage', async () => {
     // The view should have switched to Dashboard automatically
     expect(wrapper.vm.currentView).toBe('dashboard');
 });
+
+test('Does not store if session timeout is zero', async () => {
+    vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', 0);
+    const setItemSpy = vi.spyOn(sessionStorage, 'setItem');
+
+    const wrapper = mount(App);
+
+    await wrapper.vm.handleLoginSuccess({
+        user_id: '123',
+        encodeURIComponent: 'mock-data'
+    });
+
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(wrapper.vm.currentView).toBe('dashboard');
+})

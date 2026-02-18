@@ -3,6 +3,13 @@ const STORE_NAME = 'session';
 
 export async function saveSessionKey(key) {
     const db = await openDB();
+
+    const timeout = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 0;
+
+    if (timeout === 0) {
+        console.warn("Storage skipped: Session timeout set to zero");
+        return Promise.resolve();
+    }
     return new Promise((resolve, reject) => {
         const transaction = db.transaction(STORE_NAME, 'readwrite');
         transaction.objectStore(STORE_NAME).put(key, 'masterKey');

@@ -7,7 +7,7 @@ import { clearSession, getSessionKey } from './crypto/session';
 
 const currentView = ref('login');
 const userSession = ref(null);
-const timeoutMinutes = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 10;
+const timeoutMinutes = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 0;
 const SESSION_TIMEOUT = timeoutMinutes * 60 * 1000;
 
 const toUserIdInt = (value) => {
@@ -21,16 +21,21 @@ const handleLoginSuccess = (data) => {
     console.error('Invalid userId received on login:', data.userId);
     return;
   }
-
-  const expiry = Date.now() + SESSION_TIMEOUT;
-  userSession.value = { ...data, userId };
-
-  sessionStorage.setItem('auth_expiry', expiry.toString());
-  sessionStorage.setItem('user_id', String(userId));
-  sessionStorage.setItem('enc_data', data.encryptedData);
+  if (SESSION_TIMEOUT > 0) {
+    const expiry = Date.now() + SESSION_TIMEOUT;
+    userSession.value = { ...data, userId };
+  
+    sessionStorage.setItem('auth_expiry', expiry.toString());
+    sessionStorage.setItem('user_id', String(userId));
+    sessionStorage.setItem('enc_data', data.encryptedData);
+  } else {
+    console.log("Session timeout set to zero, running volatile memory mode.")
+  }
 
   currentView.value = 'dashboard';
 };
+
+defineExpose({ handleLoginSuccess })
 
 const logout = async () => {
   userSession.value = null;
