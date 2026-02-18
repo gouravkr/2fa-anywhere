@@ -12,15 +12,26 @@ const userSession = ref(null);
 const timeoutMinutes = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 10;
 const SESSION_TIMEOUT = timeoutMinutes * 60 * 1000; // 10 minutes in ms
 
+const toUserIdInt = (value) => {
+  const parsed = Number.parseInt(String(value), 10);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
 const handleLoginSuccess = (data) => {
+  const userId = toUserIdInt(data.userId);
+  if (userId === null) {
+    console.error("Invalid userId received on login:", data.userId);
+    return;
+  }
+
   const expiry = Date.now() + SESSION_TIMEOUT;
-  userSession.value = data;
+  userSession.value = { ...data, userId };
   
   // Save to sessionStorage (Note: we can't save the CryptoKey object directly, 
   // so we'll just keep the login state alive for now. 
   // For true persistence of the Key, we'd need to re-derive it or use IndexedDB)
   sessionStorage.setItem('auth_expiry', expiry.toString());
-  sessionStorage.setItem('user_id', data.userId);
+  sessionStorage.setItem('user_id', String(userId));
   sessionStorage.setItem('enc_data', data.encryptedData);
   
   currentView.value = 'dashboard';
@@ -34,9 +45,10 @@ const checkSession = async () => {
   if (expiry && Date.now() < parseInt(expiry)) {
     const savedKey = await getSessionKey();
 
-    if (savedKey && userId) {
+    const parsedUserId = toUserIdInt(userId);
+    if (savedKey && parsedUserId !== null) {
       userSession.value = {
-        userId: userId,
+        userId: parsedUserId,
         masterKey: savedKey,
         encryptedData: encData || ""
       }

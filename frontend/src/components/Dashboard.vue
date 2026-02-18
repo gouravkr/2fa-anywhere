@@ -149,6 +149,12 @@ const saveSecret = async () => {
     return;
   }
 
+  const userId = Number.parseInt(String(props.session?.userId), 10);
+  if (!Number.isFinite(userId)) {
+    alert("Invalid session user ID");
+    return;
+  }
+
   try {
     const updatedList = [...tokens.value, { 
       ...newSecret.value, 
@@ -162,7 +168,7 @@ const saveSecret = async () => {
     );
 
     await axios.post(`${API_URL}/sync`, {
-      user_id: props.session.userId,
+      user_id: userId,
       encrypted_data: encryptedBlob
     });
 
