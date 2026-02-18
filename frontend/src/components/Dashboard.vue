@@ -115,13 +115,38 @@ const filteredTokens = computed(() => {
   return tokens.value.filter((t) => {
     const tagsText = (t.tags || []).join(' ').toLowerCase();
     return (
-      t.sitename.toLowerCase().includes(query) ||
-      t.username.toLowerCase().includes(query) ||
-      (t.category || '').toLowerCase().includes(query) ||
-      tagsText.includes(query)
+      t.sitename.toLowerCase().startsWith(query) ||
+      t.username.toLowerCase().startsWith(query) ||
+      (t.category || '').toLowerCase().startsWith(query) ||
+      tagsText.startsWith(query)
     );
   });
 });
+
+const buildTopPrefixes = (tokenList, prefixLength, limit = 5) => {
+  const freq = new Map();
+
+  tokenList.forEach((token) => {
+    const site = (token.sitename || '').trim();
+    if (!site) return;
+
+    const prefix = site.slice(0, prefixLength).toUpperCase();
+    if (prefix.length < prefixLength) return;
+
+    freq.set(prefix, (freq.get(prefix) || 0) + 1);
+  });
+
+  return [...freq.entries()]
+    .sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      return a[0].localeCompare(b[0]);
+    })
+    .slice(0, limit)
+    .map(([prefix]) => prefix);
+};
+
+const topFirstLetters = computed(() => buildTopPrefixes(filteredTokens.value, 1, 8));
+const topFirstTwoLetters = computed(() => buildTopPrefixes(filteredTokens.value, 2, 5));
 
 const timerProgress = computed(() => {
   const pct = (timeRemaining.value / TIMER_WINDOW_SECONDS) * 100;
@@ -177,6 +202,10 @@ const applyTheme = (useDark) => {
 
 const toggleTheme = () => {
   applyTheme(!isDarkMode.value);
+};
+
+const applySearchPrefix = (prefix) => {
+  searchQuery.value = prefix;
 };
 
 const openAddModal = () => {
@@ -355,6 +384,36 @@ onMounted(() => {
           </svg>
           <span>Add Token</span>
         </button>
+      </div>
+      <div class="quick-filters" v-if="topFirstLetters.length || topFirstTwoLetters.length">
+        <div class="quick-filter-row" v-if="topFirstLetters.length && searchQuery.length == 0">
+          <span class="quick-filter-label">Quick filter</span>
+          <button
+            v-for="letter in topFirstLetters"
+            :key="`one-${letter}`"
+            class="quick-filter-btn"
+            @click="applySearchPrefix(letter)"
+          >
+            {{ letter }}
+          </button>
+        </div>
+        <div class="quick-filter-row" v-if="topFirstTwoLetters.length && searchQuery.length == 1">
+          <span class="quick-filter-label">Quick filter</span>
+          <button
+            v-for="pair in topFirstTwoLetters"
+            :key="`two-${pair}`"
+            class="quick-filter-btn"
+            @click="applySearchPrefix(pair)"
+          >
+            {{ pair }}
+          </button>
+          <button @click="searchQuery=''" class="quick-filter-btn">Clear</button>
+        </div>
+        <div class="quick-filter-row" v-if="searchQuery.length > 1">
+          <span class="quick-filter-label">Quick filter</span>
+          <button @click="searchQuery=''" class="quick-filter-btn">Clear</button>
+        </div>
+        
       </div>
     </div>
 
@@ -664,6 +723,47 @@ onMounted(() => {
   display: flex;
   gap: 16px;
   align-items: center;
+}
+
+.quick-filters {
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 0 16px 14px;
+  display: grid;
+  gap: 8px;
+}
+
+.quick-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quick-filter-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.quick-filter-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  border-radius: 999px;
+  height: 28px;
+  min-width: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.quick-filter-btn:hover {
+  border-color: #818cf8;
+  color: #4f46e5;
 }
 
 .search-wrap {
@@ -1266,6 +1366,17 @@ label {
   border-bottom-color: #1e293b;
 }
 
+.dashboard-page.dark .quick-filter-btn {
+  border-color: #334155;
+  background: #0f172a;
+  color: #94a3b8;
+}
+
+.dashboard-page.dark .quick-filter-btn:hover {
+  border-color: #6366f1;
+  color: #c7d2fe;
+}
+
 .dashboard-page.dark .timer-bar-wrap {
   background: #0f172a;
 }
@@ -1417,6 +1528,10 @@ label {
   .toolbar-inner {
     padding: 12px;
     gap: 10px;
+  }
+
+  .quick-filters {
+    padding: 0 12px 12px;
   }
 
   .main-content {
