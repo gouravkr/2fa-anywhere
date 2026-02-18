@@ -217,13 +217,13 @@ const deleteToken = async (token) => {
 
 const saveSecret = async () => {
   if (!newSecret.value.sitename || !newSecret.value.secret) {
-    alert("Site and Secret are required");
+    alert('Site and Secret are required');
     return;
   }
 
   const userId = Number.parseInt(String(props.session?.userId), 10);
   if (!Number.isFinite(userId)) {
-    alert("Invalid session user ID");
+    alert('Invalid session user ID');
     return;
   }
 
@@ -238,43 +238,26 @@ const saveSecret = async () => {
       .filter(Boolean),
   };
 
-  let updatedList = [];
   try {
-    if (editingTokenId.value) {
-      updatedList = tokens.value.map((t) =>
-        t.id === editingTokenId.value ? { ...t, ...payload } : t,
-      );
-    } else {
-      updatedList = [
-        {
-          ...payload,
-          id: crypto.randomUUID(),
-          createdAt: Date.now(),
-        },
-        ...tokens.value,
-      ];
-    }
-  }
-  catch (e) {
-    alert(e)
-  }
-  
-  await syncVault(updatedList);
-  try {
-    const updatedList = [...tokens.value, { 
-      ...newSecret.value, 
-      id: crypto.randomUUID(),
-      tags: newSecret.value.tags.split(',').map(s => s.trim()).filter(s => s).join(',')
-    }];
-
-    const encryptedBlob = await encryptData(
-      new TextEncoder().encode(JSON.stringify(updatedList)), 
-      props.session.masterKey
-    );
+    const updatedList = editingTokenId.value
+      ? tokens.value.map((t) =>
+          t.id === editingTokenId.value ? { ...t, ...payload } : t,
+        )
+      : [
+          {
+            ...payload,
+            id: crypto.randomUUID(),
+            createdAt: Date.now(),
+          },
+          ...tokens.value,
+        ];
 
     await axios.post(`${API_URL}/sync`, {
       user_id: userId,
-      encrypted_data: encryptedBlob
+      encrypted_data: await encryptData(
+        new TextEncoder().encode(JSON.stringify(updatedList)),
+        props.session.masterKey,
+      ),
     });
 
     tokens.value = updatedList;
@@ -402,7 +385,10 @@ onMounted(() => {
 
           <div class="token-code-wrap">
             <div class="token-code-display">
-              <span class="token-code" :class="{ hidden: !visibleTokens[t.id] }">{{ formatToken(getCode(t.secret)) }}</span>
+              <span class="token-code" :class="{ hidden: !visibleTokens[t.id] }">
+                <span v-if="visibleTokens[t.id]">{{ formatToken(getCode(t.secret)) }}</span>
+                <span v-else>••••••</span>
+              </span>
               <div class="token-code-actions">
                 <button @click="toggleVisibility(t.id)" class="code-btn" :title="visibleTokens[t.id] ? 'Hide code' : 'Show code'">
                   <svg v-if="visibleTokens[t.id]" viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
@@ -414,7 +400,7 @@ onMounted(() => {
                     <path fill-rule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 1 1-8 0 4 4 0 0 1 8 0z" clip-rule="evenodd" />
                   </svg>
                 </button>
-                <button @click="copyToClipboard(t)" class="code-btn" :class="{ copied: copiedTokenId === t.id }" title="Copy code">
+                <button @click="copyToClipboard(t)" class="code-btn" :class="{ copied: copiedTokenId === t.id }" title="Copy code" :disabled="!visibleTokens[t.id]">
                   <svg v-if="copiedTokenId === t.id" viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
                     <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414 0l-4-4a1 1 0 0 1 1.414-1.414L8 12.586l7.293-7.293a1 1 0 0 1 1.414 0z" clip-rule="evenodd" />
                   </svg>
@@ -477,7 +463,7 @@ onMounted(() => {
 
           <div>
             <label>Secret Key</label>
-            <input v-model="newSecret.secret" type="password" placeholder="Paste your 2FA secret here" class="text-input mono" />
+            <input v-model="newSecret.secret" type="text" placeholder="Paste your 2FA secret here" class="text-input mono" />
           </div>
 
           <div class="input-grid two-col">
@@ -934,6 +920,10 @@ onMounted(() => {
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+.code-btn:disabled {
+  visibility: hidden;
 }
 
 .code-btn:hover {
