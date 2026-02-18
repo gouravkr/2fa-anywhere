@@ -217,7 +217,13 @@ const deleteToken = async (token) => {
 
 const saveSecret = async () => {
   if (!newSecret.value.sitename || !newSecret.value.secret) {
-    alert('Service Name and Secret Key are required');
+    alert("Site and Secret are required");
+    return;
+  }
+
+  const userId = Number.parseInt(String(props.session?.userId), 10);
+  if (!Number.isFinite(userId)) {
+    alert("Invalid session user ID");
     return;
   }
 
@@ -232,9 +238,8 @@ const saveSecret = async () => {
       .filter(Boolean),
   };
 
+  let updatedList = [];
   try {
-    let updatedList = [];
-
     if (editingTokenId.value) {
       updatedList = tokens.value.map((t) =>
         t.id === editingTokenId.value ? { ...t, ...payload } : t,
@@ -249,8 +254,29 @@ const saveSecret = async () => {
         ...tokens.value,
       ];
     }
+  }
+  catch (e) {
+    alert(e)
+  }
+  
+  await syncVault(updatedList);
+  try {
+    const updatedList = [...tokens.value, { 
+      ...newSecret.value, 
+      id: crypto.randomUUID(),
+      tags: newSecret.value.tags.split(',').map(s => s.trim()).filter(s => s).join(',')
+    }];
 
-    await syncVault(updatedList);
+    const encryptedBlob = await encryptData(
+      new TextEncoder().encode(JSON.stringify(updatedList)), 
+      props.session.masterKey
+    );
+
+    await axios.post(`${API_URL}/sync`, {
+      user_id: userId,
+      encrypted_data: encryptedBlob
+    });
+
     tokens.value = updatedList;
     closeModal();
   } catch (e) {
