@@ -1194,6 +1194,7 @@ label {
 }
 
 .layout-opt strong {
+  color: #1e293b;
   display: block;
   margin-bottom: 4px;
 }
@@ -1395,6 +1396,12 @@ label {
 .dashboard-page.dark .layout-opt span,
 .dashboard-page.dark .about-box {
   color: #94a3b8;
+}
+
+.dashboard-page.dark .layout-opt strong {
+  color: #f8fafc;
+  display: block;
+  margin-bottom: 4px;
 }
 
 .dashboard-page.dark .about-box {

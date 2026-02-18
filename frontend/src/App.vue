@@ -8,7 +8,7 @@ import { clearSession, getSessionKey } from './crypto/session';
 const currentView = ref('login');
 const userSession = ref(null);
 const timeoutMinutes = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 10;
-const SESSION_TIMEOUT = timeoutMinutes * 60 * 1000; // 10 minutes in ms
+const SESSION_TIMEOUT = timeoutMinutes * 60 * 1000;
 
 const toUserIdInt = (value) => {
   const parsed = Number.parseInt(String(value), 10);
@@ -18,16 +18,13 @@ const toUserIdInt = (value) => {
 const handleLoginSuccess = (data) => {
   const userId = toUserIdInt(data.userId);
   if (userId === null) {
-    console.error("Invalid userId received on login:", data.userId);
+    console.error('Invalid userId received on login:', data.userId);
     return;
   }
 
   const expiry = Date.now() + SESSION_TIMEOUT;
   userSession.value = { ...data, userId };
-  
-  // Save to sessionStorage (Note: we can't save the CryptoKey object directly, 
-  // so we'll just keep the login state alive for now. 
-  // For true persistence of the Key, we'd need to re-derive it or use IndexedDB)
+
   sessionStorage.setItem('auth_expiry', expiry.toString());
   sessionStorage.setItem('user_id', String(userId));
   sessionStorage.setItem('enc_data', data.encryptedData);
@@ -52,10 +49,10 @@ const checkSession = async () => {
   const userId = sessionStorage.getItem('user_id');
   const encData = sessionStorage.getItem('enc_data');
 
-  if (expiry && Date.now() < parseInt(expiry)) {
+  if (expiry && Date.now() < parseInt(expiry, 10)) {
     const savedKey = await getSessionKey();
-
     const parsedUserId = toUserIdInt(userId);
+
     if (savedKey && parsedUserId !== null) {
       userSession.value = {
         userId: parsedUserId,
@@ -76,7 +73,7 @@ onMounted(() => {
 
 setInterval(() => {
   const expiry = sessionStorage.getItem('auth_expiry');
-  if (expiry && Date.now() > parseInt(expiry)) {
+  if (expiry && Date.now() > parseInt(expiry, 10)) {
     alert('Session expired for your security.');
     logout();
   }
@@ -86,39 +83,17 @@ setInterval(() => {
 <template>
   <div id="app-container">
     <main>
-      <Signup v-if="currentView === 'signup'" @success="currentView = 'login'" />
+      <Signup v-if="currentView === 'signup'" @success="currentView = 'login'" @go-login="currentView = 'login'" />
 
-      <Login v-else-if="currentView === 'login'" @login-success="handleLoginSuccess" />
+      <Login v-else-if="currentView === 'login'" @login-success="handleLoginSuccess" @go-signup="currentView = 'signup'" />
 
       <Dashboard v-else-if="currentView === 'dashboard'" :session="userSession" :on-logout="logout" />
     </main>
-
-    <div v-if="!userSession" class="auth-actions">
-      <button @click="currentView = 'signup'">Signup</button>
-      <button @click="currentView = 'login'">Login</button>
-    </div>
   </div>
 </template>
 
 <style scoped>
 #app-container {
   min-height: 100vh;
-}
-
-.auth-actions {
-  position: fixed;
-  top: 16px;
-  right: 16px;
-  display: flex;
-  gap: 8px;
-}
-
-.auth-actions button {
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #fff;
-  color: #334155;
-  padding: 8px 12px;
-  cursor: pointer;
 }
 </style>
