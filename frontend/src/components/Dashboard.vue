@@ -1538,7 +1538,10 @@ label {
     padding: 20px 12px;
   }
 
-  .compact-grid,
+  .compact-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  
   .relaxed-grid {
     grid-template-columns: 1fr;
   }
