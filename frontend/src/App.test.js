@@ -1,46 +1,99 @@
-import { mount } from '@vue/test-utils';
-import App from './App.vue';
-import { expect, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, expect, test, vi } from 'vitest';
 
-
-test('App re-hydrates session if valid data exists in storage', async () => {
-    // Mock sessionStorage
-    const storageMock = {
-        'auth_expiry': (Date.now() + 100000).toString(),
-        'user_id': '123',
-        'enc_data': 'some-blob'
-    };
-    vi.stubGlobal('sessionStorage', {
-        getItem: (key) => storageMock[key],
-        setItem: vi.fn(),
-    });
-
-    // Mock our IndexedDB session helper
-    vi.mock('./crypto/session', () => ({
-        getSessionKey: vi.fn().mockResolvedValue({ type: 'secret', extractable: false }),
-        clearSession: vi.fn()
-    }));
-
-    const wrapper = mount(App);
-
-    // Wait for the async checkSession() to finish
-    await new Promise(resolve => setTimeout(resolve, 0));
-
-    // The view should have switched to Dashboard automatically
-    expect(wrapper.vm.currentView).toBe('dashboard');
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    sessionStorage.clear();
 });
 
-test('Does not store if session timeout is zero', async () => {
-    vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', 0);
+test('App re-hydrates session if valid data exists in storage', async () => {
+    vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', '15');
+
+    const getSessionKeyMock = vi.fn().mockResolvedValue({ type: 'secret', extractable: false });
+    const clearSessionMock = vi.fn().mockResolvedValue(undefined);
+
+    vi.doMock('./crypto/session', () => ({
+        getSessionKey: getSessionKeyMock,
+        clearSession: clearSessionMock,
+    }));
+
+    const { default: App } = await import('./App.vue');
+
+    sessionStorage.setItem('auth_expiry', String(Date.now() + 100_000));
+    sessionStorage.setItem('user_id', '123');
+    sessionStorage.setItem('enc_data', 'some-blob');
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    expect(wrapper.vm.currentView).toBe('dashboard');
+    expect(wrapper.vm.userSession).toEqual({
+        userId: 123,
+        masterKey: { type: 'secret', extractable: false },
+        encryptedData: 'some-blob',
+    });
+});
+
+test('Persists auth session in sessionStorage when timeout is greater than zero', async () => {
+    vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', '15');
+
+    vi.doMock('./crypto/session', () => ({
+        getSessionKey: vi.fn().mockResolvedValue(null),
+        clearSession: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { default: App } = await import('./App.vue');
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    wrapper.vm.$.exposed.handleLoginSuccess({
+        userId: '123',
+        masterKey: { type: 'secret' },
+        encryptedData: 'mock-data',
+    });
+
+    expect(setItemSpy).toHaveBeenCalledWith('user_id', '123');
+    expect(setItemSpy).toHaveBeenCalledWith('enc_data', 'mock-data');
+    expect(sessionStorage.getItem('user_id')).toBe('123');
+    expect(sessionStorage.getItem('enc_data')).toBe('mock-data');
+    expect(sessionStorage.getItem('auth_expiry')).not.toBeNull();
+    expect(wrapper.vm.currentView).toBe('dashboard');
+    expect(wrapper.vm.userSession).toEqual({
+        userId: 123,
+        masterKey: { type: 'secret' },
+        encryptedData: 'mock-data',
+    });
+});
+
+test('Uses memory session and avoids storage writes when timeout is zero', async () => {
+    vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', '0');
+
+    vi.doMock('./crypto/session', () => ({
+        getSessionKey: vi.fn(),
+        clearSession: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { default: App } = await import('./App.vue');
     const setItemSpy = vi.spyOn(sessionStorage, 'setItem');
 
     const wrapper = mount(App);
 
-    await wrapper.vm.handleLoginSuccess({
-        user_id: '123',
-        encodeURIComponent: 'mock-data'
+    wrapper.vm.$.exposed.handleLoginSuccess({
+        userId: '123',
+        masterKey: { type: 'secret' },
+        encryptedData: 'mock-data',
     });
 
     expect(setItemSpy).not.toHaveBeenCalled();
     expect(wrapper.vm.currentView).toBe('dashboard');
-})
+    expect(wrapper.vm.userSession).toEqual({
+        userId: 123,
+        masterKey: { type: 'secret' },
+        encryptedData: 'mock-data',
+    });
+});
