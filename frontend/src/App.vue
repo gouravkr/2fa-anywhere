@@ -21,10 +21,10 @@ const handleLoginSuccess = (data) => {
     console.error('Invalid userId received on login:', data.userId);
     return;
   }
-  if (SESSION_TIMEOUT > 0) {
-    const expiry = Date.now() + SESSION_TIMEOUT;
-    userSession.value = { ...data, userId };
+  const expiry = Date.now() + SESSION_TIMEOUT;
+  userSession.value = { ...data, userId };
   
+  if (SESSION_TIMEOUT > 0) {
     sessionStorage.setItem('auth_expiry', expiry.toString());
     sessionStorage.setItem('user_id', String(userId));
     sessionStorage.setItem('enc_data', data.encryptedData);
@@ -50,6 +50,8 @@ const logout = async () => {
 };
 
 const checkSession = async () => {
+  if (SESSION_TIMEOUT === 0) return;
+
   const expiry = sessionStorage.getItem('auth_expiry');
   const userId = sessionStorage.getItem('user_id');
   const encData = sessionStorage.getItem('enc_data');
@@ -77,6 +79,8 @@ onMounted(() => {
 });
 
 setInterval(() => {
+  if (SESSION_TIMEOUT === 0) return;
+  
   const expiry = sessionStorage.getItem('auth_expiry');
   if (expiry && Date.now() > parseInt(expiry, 10)) {
     alert('Session expired for your security.');
