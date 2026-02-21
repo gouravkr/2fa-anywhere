@@ -132,3 +132,84 @@ func TestFullUserLifecycle(t *testing.T) {
 	assert.NotNil(t, resp["user_id"], "Response should include a user ID")
 
 }
+
+func TestUpdateSecurity(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+	router.POST("/update-security", UpdateSecurityHandler)
+
+	// Seed: User with 'old_pass'
+	oldHash := "old_pbkdf2_hash"
+	bcryptOld, _ := bcrypt.GenerateFromPassword([]byte(oldHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash) VALUES (1, 'u@test.com', ?)", string(bcryptOld))
+	DB.Exec("INSERT INTO vaults (user_id, encrypted_key) VALUES (1, 'old_key_blob')")
+
+	// Request: Change to 'new_pass' and 'new_key_blob'
+	payload := SecurityUpdateRequest{
+		Email:           "u@test.com",
+		OldPasswordHash: oldHash,
+		NewPasswordHash: "new_pbkdf2_hash",
+		NewKdfSalt:      "new_salt",
+		NewEncryptedKey: "new_key_blob",
+	}
+
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/update-security", bytes.NewBuffer(body))
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	// Verify DB update
+	var updatedKey string
+	DB.QueryRow("SELECT encrypted_key FROM vaults WHERE user_id = 1").Scan(&updatedKey)
+	assert.Equal(t, "new_key_blob", updatedKey)
+}
+
+func TestUpdateSecurity_Rollback(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+	router.POST("/update-security", UpdateSecurityHandler)
+
+	// 1. Seed: User with 'initial_pass'
+	initialPass := "initial_pbkdf2_hash"
+	bcryptInitial, _ := bcrypt.GenerateFromPassword([]byte(initialPass), bcrypt.DefaultCost)
+	// We intentionally set ID to 1
+	DB.Exec("INSERT INTO users (id, email, password_hash) VALUES (1, 'rollback@test.com', ?)", string(bcryptInitial))
+
+	// 2. We do NOT create a vault entry for user 1, or we delete it.
+	// In our handler, the update query for vaults will execute,
+	// but if we modified the handler to check 'rowsAffected', we could trigger an error.
+
+	// ALTERNATIVE: Let's make the Vault update fail by trying to set a
+	// column that doesn't exist or violating a constraint.
+	// For this test, let's temporarily drop the vaults table mid-test!
+	_, err := DB.Exec("DROP TABLE vaults")
+	assert.NoError(t, err)
+
+	// 3. Attempt update
+	payload := SecurityUpdateRequest{
+		Email:           "rollback@test.com",
+		OldPasswordHash: initialPass,
+		NewPasswordHash: "should_not_save_hash",
+		NewKdfSalt:      "new_salt",
+		NewEncryptedKey: "new_key_blob",
+	}
+
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/update-security", bytes.NewBuffer(body))
+	router.ServeHTTP(w, req)
+
+	// 4. Assertions
+	// The handler should return an error because the vault update failed
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+
+	// 5. THE CRITICAL CHECK: Did the user password change?
+	var currentHash string
+	DB.QueryRow("SELECT password_hash FROM users WHERE email = ?", "rollback@test.com").Scan(&currentHash)
+
+	// It should still be the INITIAL password because the transaction rolled back
+	err = bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(initialPass))
+	assert.NoError(t, err, "The password should NOT have been updated due to rollback")
+}

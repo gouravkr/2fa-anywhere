@@ -15,6 +15,15 @@ type SignupReq struct {
 	EncryptedKey string `json:"encrypted_key" binding:"required"`
 }
 
+type SecurityUpdateRequest struct {
+	Email            string  `json:"email" binding:"required,email"`
+	OldPasswordHash  string  `json:"old_password_hash" binding:"required"` // To verify identity
+	NewPasswordHash  string  `json:"new_password_hash" binding:"required"` // New auth hash
+	NewKdfSalt       string  `json:"new_kdf_salt" binding:"required"`      // New salt for new password
+	NewEncryptedKey  string  `json:"new_encrypted_key" binding:"required"` // Re-wrapped master key
+	NewEncryptedData *string `json:"new_encrypted_data"` // Optional: only if rotated
+}
+
 func SignupHandler(c *gin.Context) {
 	var req SignupReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -71,12 +80,13 @@ func LoginHandler(c *gin.Context) {
 
 	// Fetch Vault Data
 	var v Vault
-	DB.QueryRow("SELECT encrypted_key, encrypted_data FROM vaults WHERE user_id = ?", userID).Scan(&v.EncryptedKey, &v.EncryptedData)
+	DB.QueryRow("SELECT v.encrypted_key, v.encrypted_data, u.kdf_salt FROM vaults v join users u on v.user_id = u.id WHERE user_id = ?", userID).Scan(&v.EncryptedKey, &v.EncryptedData, &v.KdfSalt)
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":        "Login successful",
 		"encrypted_key":  v.EncryptedKey,
 		"encrypted_data": v.EncryptedData,
+		"salt":           v.KdfSalt,
 		// In a real app, you'd generate a JWT here
 		"user_id": userID,
 	})
@@ -84,21 +94,94 @@ func LoginHandler(c *gin.Context) {
 
 func UpdateVaultHandler(c *gin.Context) {
 	var req struct {
-		UserID        int    `json:"user_id"`
-		EncryptedData string `json:"encrypted_data"`
+		UserID        int    `json:"user_id" binding:"required"`
+		EncryptedData string `json:"encrypted_data" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	_, err := DB.Exec("UPDATE vaults SET encrypted_data = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+	result, err := DB.Exec("UPDATE vaults SET encrypted_data = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
 		req.EncryptedData, req.UserID)
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to sync data"})
 		return
 	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify sync result"})
+		return
+	}
+	if rows == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Vault not found"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Vault synced successfully"})
+}
+
+func UpdateSecurityHandler(c *gin.Context) {
+	var req SecurityUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 1. Verify Old Password
+	var dbHash string
+	var userID int
+	err := DB.QueryRow("SELECT id, password_hash FROM users WHERE email = ?", req.Email).Scan(&userID, &dbHash)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
+		return
+	}
+
+	// Compare stored bcrypt hash with incoming old_password_hash
+	if err := bcrypt.CompareHashAndPassword([]byte(dbHash), []byte(req.OldPasswordHash)); err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Password authentication failed"})
+		return
+	}
+
+	// 2. Start Transaction
+	tx, err := DB.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+
+	// 3. Update User (New Password Hash & New Salt)
+	newBcryptHash, _ := bcrypt.GenerateFromPassword([]byte(req.NewPasswordHash), bcrypt.DefaultCost)
+	_, err = tx.Exec("UPDATE users SET password_hash = ?, kdf_salt = ? WHERE id = ?",
+		string(newBcryptHash), req.NewKdfSalt, userID)
+	if err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user"})
+		return
+	}
+
+	// 4. Update Vault (New Encrypted Key)
+	// If NewEncryptedData is provided, update that too; otherwise, just the key.
+	if req.NewEncryptedData != nil {
+		_, err = tx.Exec("UPDATE vaults SET encrypted_key = ?, encrypted_data = ? WHERE user_id = ?",
+			req.NewEncryptedKey, *req.NewEncryptedData, userID)
+	} else {
+		_, err = tx.Exec("UPDATE vaults SET encrypted_key = ? WHERE user_id = ?",
+			req.NewEncryptedKey, userID)
+	}
+
+	if err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update vault"})
+		return
+	}
+
+	// 5. Finalize
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Commit failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Security settings updated successfully"})
 }

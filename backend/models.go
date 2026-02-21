@@ -12,4 +12,5 @@ type Vault struct {
 	EncryptedKey  string `json:"encrypted_key"`  // Key encrypted by user password
 	EncryptedData string `json:"encrypted_data"` // TOTP secrets encrypted by key
 	UpdatedAt     string `json:"updated_at"`
+	KdfSalt       string `json:"salt"`
 }

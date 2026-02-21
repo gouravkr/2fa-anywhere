@@ -23,6 +23,7 @@ func main() {
 		v1.GET("/salt", GetSaltHandler)
 		v1.POST("/login", LoginHandler)
 		v1.POST("/sync", UpdateVaultHandler)
+		v1.POST("/update-security", UpdateSecurityHandler)
 	}
 
 	r.Run(":8081")
