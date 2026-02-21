@@ -5,6 +5,7 @@ import * as OTPAuth from 'otpauth';
 import { encryptData, decryptData } from '../crypto/engine';
 import axios from 'axios';
 import SecuritySettings from './SecuritySettings.vue';
+import AppSettingsPanel from './AppSettingsPanel.vue';
 
 const props = defineProps(['session', 'onLogout']);
 
@@ -20,6 +21,8 @@ const copiedTokenId = ref('');
 const visibleTokens = ref({});
 const isDarkMode = ref(true);
 const THEME_STORAGE_KEY = 'zeropass_dashboard_theme';
+const HIDE_OTP_DEFAULT_KEY = 'zeropass_hide_otp_default';
+const hideOtpByDefault = ref(true);
 
 const showSecurityModal = ref(false);
 const closeSecurityModal = () => {
@@ -115,6 +118,11 @@ watch(
   { immediate: true, deep: true },
 );
 
+watch(hideOtpByDefault, (newVal) => {
+  localStorage.setItem(HIDE_OTP_DEFAULT_KEY, newVal ? 'true' : 'false');
+  visibleTokens.value = {};
+});
+
 const filteredTokens = computed(() => {
   const query = searchQuery.value.trim().toLowerCase();
   if (!query) return tokens.value;
@@ -193,8 +201,22 @@ const copyToClipboard = async (token) => {
   }, 2000);
 };
 
+const isTokenVisible = (tokenId) => {
+  if (Object.prototype.hasOwnProperty.call(visibleTokens.value, tokenId)) {
+    return visibleTokens.value[tokenId];
+  }
+  return !hideOtpByDefault.value;
+};
+
 const toggleVisibility = (tokenId) => {
-  visibleTokens.value[tokenId] = !visibleTokens.value[tokenId];
+  const nextVisible = !isTokenVisible(tokenId);
+  const defaultVisible = !hideOtpByDefault.value;
+
+  if (nextVisible === defaultVisible) {
+    delete visibleTokens.value[tokenId];
+    return;
+  }
+  visibleTokens.value[tokenId] = nextVisible;
 };
 
 const handleLogout = () => {
@@ -323,6 +345,10 @@ onMounted(() => {
   } else {
     applyTheme(window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
+  const savedHideOtpPref = localStorage.getItem(HIDE_OTP_DEFAULT_KEY);
+  if (savedHideOtpPref === 'true' || savedHideOtpPref === 'false') {
+    hideOtpByDefault.value = savedHideOtpPref === 'true';
+  }
 
   setInterval(() => {
     timeRemaining.value = 30 - (Math.floor(Date.now() / 1000) % 30);
@@ -436,16 +462,16 @@ onMounted(() => {
 
           <div class="token-code-wrap">
             <div class="token-code-display">
-              <span class="token-code" :class="{ hidden: !visibleTokens[t.id] }">
-                <span v-if="visibleTokens[t.id]">{{ formatToken(getCode(t.secret)) }}</span>
+              <span class="token-code" :class="{ hidden: !isTokenVisible(t.id) }">
+                <span v-if="isTokenVisible(t.id)">{{ formatToken(getCode(t.secret)) }}</span>
                 <span v-else>••••••</span>
               </span>
               <div class="token-code-actions">
-                <button @click="toggleVisibility(t.id)" class="code-btn" :title="visibleTokens[t.id] ? 'Hide code' : 'Show code'">
-                  <Eye v-if="visibleTokens[t.id]"  class="icon-sm" aria-hidden="true" />
-                  <EyeClosed v-else class="icon-sm" aria-hidden="true" />
+                <button @click="toggleVisibility(t.id)" class="code-btn" :title="isTokenVisible(t.id) ? 'Hide code' : 'Show code'">
+                  <EyeClosed v-if="isTokenVisible(t.id)"  class="icon-sm" aria-hidden="true" />
+                  <Eye v-else class="icon-sm" aria-hidden="true" />
                 </button>
-                <button @click="copyToClipboard(t)" class="code-btn" :class="{ copied: copiedTokenId === t.id }" title="Copy code" :disabled="!visibleTokens[t.id]">
+                <button @click="copyToClipboard(t)" class="code-btn" :class="{ copied: copiedTokenId === t.id }" title="Copy code" :disabled="!isTokenVisible(t.id)">
                   <CheckCheck v-if="copiedTokenId === t.id" class="icon-sm" aria-hidden="true" />
                   <Copy v-else class="icon-sm" aria-hidden="true" />
                 </button>
@@ -532,35 +558,14 @@ onMounted(() => {
             <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
           </button>
         </div>
-
-        <div class="settings-body">
-          <section>
-            <h3>Display Density</h3>
-            <div class="layout-grid">
-              <button @click="layoutMode = 'compact'" class="layout-opt" :class="{ active: layoutMode === 'compact' }">
-                <strong>Compact</strong>
-                <span>Higher density for power users. 2-4 cards per row.</span>
-              </button>
-              <button @click="layoutMode = 'relaxed'" class="layout-opt" :class="{ active: layoutMode === 'relaxed' }">
-                <strong>Relaxed</strong>
-                <span>Spacious layout for readability. 1-3 cards per row.</span>
-              </button>
-            </div>
-          </section>
-
-          <section>
-            <h3>About</h3>
-            <div class="about-box">
-              <p>SecureAuth Version 1.2.0</p>
-              <p>Built with end-to-end security principles.</p>
-              <p>Data is stored locally using industry-standard encryption protocols.</p>
-            </div>
-          </section>
-        </div>
-
-        <div class="modal-footer single-end">
-          <button @click="showSettingsModal = false" class="done-btn">Done</button>
-        </div>
+        <AppSettingsPanel
+          :layout-mode="layoutMode"
+          :is-dark-mode="isDarkMode"
+          :hide-otp-by-default="hideOtpByDefault"
+          @update:layout-mode="layoutMode = $event"
+          @update:hide-otp-by-default="hideOtpByDefault = $event"
+          @close="showSettingsModal = false"
+        />
       </section>
     </div>
 
@@ -575,7 +580,8 @@ onMounted(() => {
         </div>
         <SecuritySettings
           :session="session"
-          @logout="$emit('logout')"
+          :vault-json="JSON.stringify(tokens)"
+          @logout="handleLogout"
           @close="closeSecurityModal"
         />
       </section>
@@ -1244,75 +1250,6 @@ label {
   background: #6366f1;
 }
 
-.settings-body {
-  padding: 24px;
-  display: grid;
-  gap: 24px;
-}
-
-.settings-body h3 {
-  margin: 0 0 12px;
-  font-size: 16px;
-}
-
-.layout-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.layout-opt {
-  border: 2px solid #f1f5f9;
-  border-radius: 16px;
-  background: #fff;
-  padding: 14px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.layout-opt.active {
-  border-color: #4f46e5;
-  background: #eef2ff;
-}
-
-.layout-opt strong {
-  color: #1e293b;
-  display: block;
-  margin-bottom: 4px;
-}
-
-.layout-opt span {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.about-box {
-  background: #f8fafc;
-  border-radius: 16px;
-  padding: 14px;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.about-box p {
-  margin: 0 0 8px;
-}
-
-.about-box p:last-child {
-  margin-bottom: 0;
-}
-
-.done-btn {
-  border: 0;
-  height: 42px;
-  border-radius: 12px;
-  padding: 0 24px;
-  background: #0f172a;
-  color: #fff;
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .icon-sm {
   width: 20px;
   height: 20px;
@@ -1476,36 +1413,6 @@ label {
   background: #1e293b;
 }
 
-.dashboard-page.dark .layout-opt {
-  background: #0f172a;
-  border-color: #1e293b;
-}
-
-.dashboard-page.dark .layout-opt.active {
-  border-color: #6366f1;
-  background: rgba(79, 70, 229, 0.18);
-}
-
-.dashboard-page.dark .layout-opt span,
-.dashboard-page.dark .about-box {
-  color: #94a3b8;
-}
-
-.dashboard-page.dark .layout-opt strong {
-  color: #f8fafc;
-  display: block;
-  margin-bottom: 4px;
-}
-
-.dashboard-page.dark .about-box {
-  background: #020617;
-}
-
-.dashboard-page.dark .done-btn {
-  background: #f8fafc;
-  color: #0f172a;
-}
-
 @media (max-width: 640px) {
   .top-header {
     padding: 12px;
@@ -1538,8 +1445,5 @@ label {
     grid-template-columns: 1fr;
   }
 
-  .layout-grid {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

@@ -3,13 +3,17 @@ import { ref, onMounted } from 'vue';
 import Signup from './components/Signup.vue';
 import Login from './components/Login.vue';
 import Dashboard from './components/Dashboard.vue';
+import Setup from './components/Setup.vue';
 import { clearSession, getSessionKey } from './crypto/session';
 import { b64ToBuf } from './crypto/engine';
+import axios from 'axios';
 
 const currentView = ref('login');
 const userSession = ref(null);
 const timeoutMinutes = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 0;
 const SESSION_TIMEOUT = timeoutMinutes * 60 * 1000;
+const setupRequired = ref(false);
+const API_URL = import.meta.env.VITE_API_BASE_URL;
 
 const toUserIdInt = (value) => {
   const parsed = Number.parseInt(String(value), 10);
@@ -82,8 +86,19 @@ const checkSession = async () => {
   await logout();
 };
 
-onMounted(() => {
-  checkSession();
+// onMounted(() => {
+//   checkSession();
+// });
+
+onMounted(async () => {
+  const res = await axios.get(`${API_URL}/check-setup`);
+  console.log('check setup function called');
+  if (res.data.setup_required) {
+    setupRequired.value = true;
+    currentView.value = 'setup'; // Switch to setup view
+  } else {
+    checkSession(); // Normal login flow
+  }
 });
 
 setInterval(() => {
@@ -105,6 +120,8 @@ setInterval(() => {
       <Login v-else-if="currentView === 'login'" @login-success="handleLoginSuccess" @go-signup="currentView = 'signup'" />
 
       <Dashboard v-else-if="currentView === 'dashboard'" :session="userSession" :on-logout="logout" />
+
+      <Setup v-else-if="currentView === 'setup'" @success="currentView = 'login'" />
     </main>
   </div>
 </template>
