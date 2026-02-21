@@ -21,7 +21,7 @@ type SecurityUpdateRequest struct {
 	NewPasswordHash  string  `json:"new_password_hash" binding:"required"` // New auth hash
 	NewKdfSalt       string  `json:"new_kdf_salt" binding:"required"`      // New salt for new password
 	NewEncryptedKey  string  `json:"new_encrypted_key" binding:"required"` // Re-wrapped master key
-	NewEncryptedData *string `json:"new_encrypted_data"` // Optional: only if rotated
+	NewEncryptedData *string `json:"new_encrypted_data"`                   // Optional: only if rotated
 }
 
 func SignupHandler(c *gin.Context) {
@@ -184,4 +184,49 @@ func UpdateSecurityHandler(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Security settings updated successfully"})
+}
+
+// check if any user exists in the system
+func CheckSetupHandler(c *gin.Context) {
+	var count int
+	err := DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+	// If count is 0, setup is required
+	c.JSON(http.StatusOK, gin.H{"setup_required": count == 0})
+}
+
+func RegisterHandler(c *gin.Context) {
+	// 1. Check if a user already exists
+	var count int
+	DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	if count > 0 {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Registration is disabled. Admin already exists."})
+		return
+	}
+	var req SignupReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	serverHash, _ := bcrypt.GenerateFromPassword([]byte(req.PasswordHash), bcrypt.DefaultCost)
+
+	// Insert User
+	res, err := DB.Exec("INSERT INTO users (email, password_hash, kdf_salt, is_admin) VALUES (?, ?, ?, true)",
+		req.Email, string(serverHash), req.KdfSalt)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "User already exists"})
+		return
+	}
+
+	userID, _ := res.LastInsertId()
+
+	// Create empty Vault with the Encrypted Master Key
+	_, err = DB.Exec("INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (?, ?, ?)",
+		userID, req.EncryptedKey, "")
+
+	c.JSON(http.StatusCreated, gin.H{"message": "Account created"})
 }

@@ -31,6 +31,7 @@ func InitDB() {
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		email TEXT UNIQUE,
 		password_hash TEXT,
+		is_admin BOOLEAN DEFAULT FALSE,
 		kdf_salt TEXT
 	)`
 

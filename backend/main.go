@@ -24,6 +24,8 @@ func main() {
 		v1.POST("/login", LoginHandler)
 		v1.POST("/sync", UpdateVaultHandler)
 		v1.POST("/update-security", UpdateSecurityHandler)
+		v1.GET("/check-setup", CheckSetupHandler)
+		v1.POST("/admin-signup", RegisterHandler)
 	}
 
 	r.Run(":8081")
