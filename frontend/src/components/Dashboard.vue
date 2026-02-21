@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, LockKeyhole } from 'lucide-vue-next';
 import * as OTPAuth from 'otpauth';
 import { encryptData, decryptData } from '../crypto/engine';
@@ -11,6 +11,7 @@ const props = defineProps(['session', 'onLogout']);
 
 const tokens = ref([]);
 const timeRemaining = ref(30);
+const otpNowMs = ref(Date.now());
 const searchQuery = ref('');
 const showAddModal = ref(false);
 const showSettingsModal = ref(false);
@@ -23,6 +24,15 @@ const isDarkMode = ref(true);
 const THEME_STORAGE_KEY = 'zeropass_dashboard_theme';
 const HIDE_OTP_DEFAULT_KEY = 'zeropass_hide_otp_default';
 const hideOtpByDefault = ref(true);
+const showDeleteConfirm = ref(false);
+const deleteConfirmPosition = ref({ x: 0, y: 0 });
+const pendingDeleteToken = ref(null);
+const deletePopoverRef = ref(null);
+const showUndoToast = ref(false);
+const recentlyDeleted = ref(null);
+const failedIssuerIconSlugs = ref(new Set());
+let undoTimeoutId;
+let timerIntervalId;
 
 const showSecurityModal = ref(false);
 const closeSecurityModal = () => {
@@ -41,6 +51,18 @@ const newSecret = ref({
 });
 
 const categoryOptions = ['Social', 'Work', 'Finance', 'Personal', 'Gaming', 'Other'];
+const DASHBOARD_ICON_BASE_URL = 'https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png';
+const ISSUER_ICON_ALIASES = {
+  'google workspace': 'google',
+  'microsoft 365': 'microsoft',
+  'office 365': 'microsoft',
+  'x (twitter)': 'twitter',
+  x: 'twitter',
+  amazonaws: 'aws',
+  aws: 'aws',
+  bankofamerica: 'bank-of-america',
+  binanceus: 'binance',
+};
 
 const normalizeToken = (item) => {
   const sitename = item.sitename || item.siteName || '';
@@ -61,6 +83,31 @@ const normalizeToken = (item) => {
     tags,
     createdAt: item.createdAt || Date.now(),
   };
+};
+
+const issuerToIconSlug = (issuer) => {
+  const normalized = (issuer || '')
+    .toLowerCase()
+    .trim()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  return ISSUER_ICON_ALIASES[normalized] || normalized;
+};
+
+const getIssuerIconUrl = (issuer) => {
+  const slug = issuerToIconSlug(issuer);
+  if (!slug || failedIssuerIconSlugs.value.has(slug)) return '';
+  return `${DASHBOARD_ICON_BASE_URL}/${slug}.png`;
+};
+
+const handleIssuerIconError = (issuer) => {
+  const slug = issuerToIconSlug(issuer);
+  if (!slug) return;
+  const next = new Set(failedIssuerIconSlugs.value);
+  next.add(slug);
+  failedIssuerIconSlugs.value = next;
 };
 
 const decryptVault = async () => {
@@ -92,6 +139,33 @@ const syncVault = async (updatedList) => {
   });
 };
 
+const onKeyDown = (e) => {
+  if (e.key !== 'Escape') return;
+
+  if (showDeleteConfirm.value) {
+    closeDeleteConfirm();
+    return;
+  }
+  if (showSecurityModal.value) {
+    closeSecurityModal();
+    return
+  }
+  if (showSettingsModal.value) {
+    showSettingsModal.value = false;
+    return;
+  }
+  if (showAddModal.value) {
+    closeModal();
+    return
+  }
+}
+
+const onDocumentPointerDown = (e) => {
+  if (!showDeleteConfirm.value || !deletePopoverRef.value) return;
+  if (deletePopoverRef.value.contains(e.target)) return;
+  closeDeleteConfirm();
+};
+
 watch(
   otpUri,
   (val) => {
@@ -118,23 +192,67 @@ watch(
   { immediate: true, deep: true },
 );
 
+const setAllTokenVisibility = (isVisible) => {
+  const next = {};
+  tokens.value.forEach((t) => {
+    next[t.id] = isVisible;
+  });
+  visibleTokens.value = next;
+};
+
+const reconcileTokenVisibility = () => {
+  const next = {};
+  tokens.value.forEach((t) => {
+    if (Object.prototype.hasOwnProperty.call(visibleTokens.value, t.id)) {
+      next[t.id] = visibleTokens.value[t.id];
+      return;
+    }
+    next[t.id] = !hideOtpByDefault.value;
+  });
+  visibleTokens.value = next;
+};
+
+watch(tokens, () => {
+  reconcileTokenVisibility();
+});
+
 watch(hideOtpByDefault, (newVal) => {
   localStorage.setItem(HIDE_OTP_DEFAULT_KEY, newVal ? 'true' : 'false');
-  visibleTokens.value = {};
+  setAllTokenVisibility(!newVal);
 });
 
 const filteredTokens = computed(() => {
   const query = searchQuery.value.trim().toLowerCase();
-  if (!query) return tokens.value;
+  let base = tokens.value;
+  if (query.length > 0) {
+    base = tokens.value.filter((t) => {
+      const tagsText = (t.tags || []).join(' ').toLowerCase();
+      return (
+        t.sitename.toLowerCase().startsWith(query) ||
+        t.username.toLowerCase().startsWith(query) ||
+        (t.category || '').toLowerCase().startsWith(query) ||
+        tagsText.startsWith(query)
+      );
+    });
+  }
+  return [...base].sort((a, b) => {
+    const siteCompare = (a.sitename || '').localeCompare(b.sitename || '', undefined, { sensitivity: 'base' });
+    if (siteCompare !== 0) return siteCompare;
+    return (a.username || '').localeCompare(b.username || '', undefined, { sensitivity: 'base' });
+  });
+});
 
-  return tokens.value.filter((t) => {
-    const tagsText = (t.tags || []).join(' ').toLowerCase();
-    return (
-      t.sitename.toLowerCase().startsWith(query) ||
-      t.username.toLowerCase().startsWith(query) ||
-      (t.category || '').toLowerCase().startsWith(query) ||
-      tagsText.startsWith(query)
-    );
+const hasDuplicateServiceUser = computed(() => {
+  if (editingTokenId.value) return false;
+
+  const service = newSecret.value.sitename.trim().toLowerCase();
+  const username = newSecret.value.username.trim().toLowerCase();
+  if (!service || !username) return false;
+
+  return tokens.value.some((t) => {
+    const tService = (t.sitename || '').trim().toLowerCase();
+    const tUser = (t.username || '').trim().toLowerCase();
+    return tService === service && tUser === username;
   });
 });
 
@@ -178,10 +296,10 @@ const gridClass = computed(() =>
   layoutMode.value === 'compact' ? 'token-grid compact-grid' : 'token-grid relaxed-grid',
 );
 
-const getCode = (secret) => {
+const getCode = (secret, timestamp = otpNowMs.value) => {
   try {
     const totp = new OTPAuth.TOTP({ secret: secret.trim() });
-    return totp.generate();
+    return totp.generate({ timestamp });
   } catch (e) {
     return 'ERROR';
   }
@@ -193,7 +311,7 @@ const formatToken = (token) => {
 };
 
 const copyToClipboard = async (token) => {
-  const code = getCode(token.secret).replace(/\s/g, '');
+  const code = getCode(token.secret, otpNowMs.value).replace(/\s/g, '');
   await navigator.clipboard.writeText(code);
   copiedTokenId.value = token.id;
   setTimeout(() => {
@@ -209,14 +327,7 @@ const isTokenVisible = (tokenId) => {
 };
 
 const toggleVisibility = (tokenId) => {
-  const nextVisible = !isTokenVisible(tokenId);
-  const defaultVisible = !hideOtpByDefault.value;
-
-  if (nextVisible === defaultVisible) {
-    delete visibleTokens.value[tokenId];
-    return;
-  }
-  visibleTokens.value[tokenId] = nextVisible;
+  visibleTokens.value[tokenId] = !isTokenVisible(tokenId);
 };
 
 const handleLogout = () => {
@@ -263,13 +374,83 @@ const startEdit = (token) => {
   showAddModal.value = true;
 };
 
-const deleteToken = async (token) => {
+const requestDeleteToken = (evt, token) => {
+  pendingDeleteToken.value = token;
+  const margin = 12;
+  const popoverWidth = 280;
+  const popoverHeight = 110;
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+
+  let x = evt.clientX + 10;
+  let y = evt.clientY + 10;
+
+  if (x + popoverWidth + margin > viewportWidth) {
+    x = Math.max(margin, evt.clientX - popoverWidth - 10);
+  }
+  if (y + popoverHeight + margin > viewportHeight) {
+    y = Math.max(margin, evt.clientY - popoverHeight - 10);
+  }
+
+  deleteConfirmPosition.value = { x, y };
+  showDeleteConfirm.value = true;
+};
+
+const closeDeleteConfirm = () => {
+  showDeleteConfirm.value = false;
+  pendingDeleteToken.value = null;
+};
+
+const clearUndoTimer = () => {
+  if (!undoTimeoutId) return;
+  clearTimeout(undoTimeoutId);
+  undoTimeoutId = undefined;
+};
+
+const scheduleUndoExpiry = () => {
+  clearUndoTimer();
+  undoTimeoutId = setTimeout(() => {
+    showUndoToast.value = false;
+    recentlyDeleted.value = null;
+  }, 3000);
+};
+
+const confirmDeleteToken = async () => {
+  const token = pendingDeleteToken.value;
+  if (!token) return;
+
+  closeDeleteConfirm();
+  const removedIndex = tokens.value.findIndex((t) => t.id === token.id);
+  if (removedIndex < 0) return;
+
+  const updatedList = tokens.value.filter((t) => t.id !== token.id);
   try {
-    const updatedList = tokens.value.filter((t) => t.id !== token.id);
     await syncVault(updatedList);
     tokens.value = updatedList;
+    recentlyDeleted.value = { token, index: removedIndex };
+    showUndoToast.value = true;
+    scheduleUndoExpiry();
   } catch (e) {
     alert('Failed to delete token');
+  }
+};
+
+const undoDeleteToken = async () => {
+  if (!recentlyDeleted.value) return;
+
+  const { token, index } = recentlyDeleted.value;
+  const restoredList = [...tokens.value];
+  const safeIndex = Math.min(Math.max(index, 0), restoredList.length);
+  restoredList.splice(safeIndex, 0, token);
+
+  try {
+    await syncVault(restoredList);
+    tokens.value = restoredList;
+    showUndoToast.value = false;
+    recentlyDeleted.value = null;
+    clearUndoTimer();
+  } catch (e) {
+    alert('Failed to undo delete');
   }
 };
 
@@ -348,14 +529,31 @@ onMounted(() => {
   const savedHideOtpPref = localStorage.getItem(HIDE_OTP_DEFAULT_KEY);
   if (savedHideOtpPref === 'true' || savedHideOtpPref === 'false') {
     hideOtpByDefault.value = savedHideOtpPref === 'true';
+  } else {
+    hideOtpByDefault.value = true;
   }
 
-  setInterval(() => {
-    timeRemaining.value = 30 - (Math.floor(Date.now() / 1000) % 30);
-  }, 1000);
+  const updateTimerState = () => {
+    const now = Date.now();
+    otpNowMs.value = now;
+    timeRemaining.value =
+      TIMER_WINDOW_SECONDS - (Math.floor(now / 1000) % TIMER_WINDOW_SECONDS);
+  };
+  updateTimerState();
+  timerIntervalId = setInterval(updateTimerState, 1000);
 
   decryptVault();
+
+  window.addEventListener('keydown', onKeyDown);
+  document.addEventListener('pointerdown', onDocumentPointerDown);
 });
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown);
+  document.removeEventListener('pointerdown', onDocumentPointerDown);
+  clearUndoTimer();
+  if (timerIntervalId) clearInterval(timerIntervalId);
+})
 </script>
 
 <template>
@@ -440,11 +638,26 @@ onMounted(() => {
     </div>
 
     <main class="main-content">
-      <div v-if="filteredTokens.length" :class="gridClass">
+      <transition-group
+        v-if="filteredTokens.length"
+        name="token-filter"
+        tag="div"
+        :class="gridClass"
+      >
         <article v-for="t in filteredTokens" :key="t.id" class="token-card" :class="{ compact: layoutMode === 'compact' }">
           <div class="token-head">
             <div class="token-head-left">
-              <div class="avatar">{{ t.sitename?.[0] || '?' }}</div>
+              <div class="avatar">
+                <img
+                  v-if="getIssuerIconUrl(t.sitename)"
+                  :src="getIssuerIconUrl(t.sitename)"
+                  :alt="`${t.sitename} icon`"
+                  class="avatar-logo"
+                  loading="lazy"
+                  @error="handleIssuerIconError(t.sitename)"
+                />
+                <span v-else>{{ t.sitename?.[0] || '?' }}</span>
+              </div>
               <div class="token-meta">
                 <h3>{{ t.sitename }}</h3>
                 <p v-if="layoutMode !== 'compact'">{{ t.username }}</p>
@@ -454,7 +667,7 @@ onMounted(() => {
               <button @click="startEdit(t)" class="mini-btn" title="Edit account">
                 <Pencil class="icon-xxs" aria-hidden="true" />
               </button>
-              <button @click="deleteToken(t)" class="mini-btn danger" title="Remove account">
+              <button @click="requestDeleteToken($event, t)" class="mini-btn danger" title="Remove account">
                 <Trash2 class="icon-xxs" stroke="currentColor" aria-hidden="true" />
               </button>
             </div>
@@ -463,7 +676,7 @@ onMounted(() => {
           <div class="token-code-wrap">
             <div class="token-code-display">
               <span class="token-code" :class="{ hidden: !isTokenVisible(t.id) }">
-                <span v-if="isTokenVisible(t.id)">{{ formatToken(getCode(t.secret)) }}</span>
+                <span v-if="isTokenVisible(t.id)">{{ formatToken(getCode(t.secret, otpNowMs)) }}</span>
                 <span v-else>••••••</span>
               </span>
               <div class="token-code-actions">
@@ -484,7 +697,7 @@ onMounted(() => {
             <span v-for="tag in t.tags" :key="`${t.id}-${tag}`" class="tag-chip">#{{ tag }}</span>
           </div>
         </article>
-      </div>
+      </transition-group>
 
       <div v-else class="empty-state">
         <Frown class="empty-icon" aria-hidden="true" />
@@ -495,22 +708,42 @@ onMounted(() => {
 
     <footer class="dashboard-footer">&copy; 2024 SecureAuth. High-grade encryption for your digital life.</footer>
 
-    <div v-if="showAddModal" class="modal-wrap">
-      <div class="modal-backdrop" @click="closeModal" />
-      <section class="modal-card wide-modal">
-        <div class="modal-head">
-          <h2>{{ editingTokenId ? 'Edit Account' : 'Add New Account' }}</h2>
-          <button @click="closeModal" class="icon-btn">
-            <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
-          </button>
-        </div>
+    <div
+      v-if="showDeleteConfirm"
+      ref="deletePopoverRef"
+      class="delete-popover"
+      :style="{ left: `${deleteConfirmPosition.x}px`, top: `${deleteConfirmPosition.y}px` }"
+    >
+      <p>Delete this account?</p>
+      <div class="delete-popover-actions">
+        <button class="pop-btn subtle" @click="closeDeleteConfirm">Cancel</button>
+        <button class="pop-btn danger" @click="confirmDeleteToken">Delete</button>
+      </div>
+    </div>
 
-        <div class="modal-body">
-          <div v-if="!editingTokenId" class="import-box">
-            <label>Quick Import (OTP Auth URI)</label>
-            <input v-model="otpUri" placeholder="Paste otpauth:// URI here..." class="text-input mono" />
-            <p>Example: otpauth://totp/Issuer:user@mail.com?secret=XYZ...</p>
+    <transition name="undo-fade">
+      <div v-if="showUndoToast" class="undo-toast" role="status" aria-live="polite">
+        <p>Account deleted.</p>
+        <button class="undo-btn" @click="undoDeleteToken">Undo</button>
+      </div>
+    </transition>
+    <transition name="modal-fade">
+      <div v-if="showAddModal" class="modal-wrap">
+        <div class="modal-backdrop" @click="closeModal" />
+        <section class="modal-card wide-modal">
+          <div class="modal-head">
+            <h2>{{ editingTokenId ? 'Edit Account' : 'Add New Account' }}</h2>
+            <button @click="closeModal" class="icon-btn">
+              <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
+            </button>
           </div>
+
+          <div class="modal-body">
+            <div v-if="!editingTokenId" class="import-box">
+              <label>Quick Import (OTP Auth URI)</label>
+              <input v-model="otpUri" placeholder="Paste otpauth:// URI here..." class="text-input mono" />
+              <p>Example: otpauth://totp/Issuer:user@mail.com?secret=XYZ...</p>
+            </div>
 
           <div class="input-grid two-col">
             <div>
@@ -522,70 +755,79 @@ onMounted(() => {
               <input v-model="newSecret.username" placeholder="e.g. name@example.com" class="text-input" />
             </div>
           </div>
+          <p v-if="hasDuplicateServiceUser" class="field-warning">
+            Warning: this service and username combination already exists.
+          </p>
 
           <div>
             <label>Secret Key</label>
             <input v-model="newSecret.secret" type="text" placeholder="Paste your 2FA secret here" class="text-input mono" />
           </div>
 
-          <div class="input-grid two-col">
-            <div>
-              <label>Category</label>
-              <select v-model="newSecret.category" class="text-input">
-                <option v-for="option in categoryOptions" :key="option">{{ option }}</option>
-              </select>
-            </div>
-            <div>
-              <label>Tags</label>
-              <input v-model="newSecret.tags" placeholder="comma, separated, tags" class="text-input" />
+            <div class="input-grid two-col">
+              <div>
+                <label>Category</label>
+                <select v-model="newSecret.category" class="text-input">
+                  <option v-for="option in categoryOptions" :key="option">{{ option }}</option>
+                </select>
+              </div>
+              <div>
+                <label>Tags</label>
+                <input v-model="newSecret.tags" placeholder="comma, separated, tags" class="text-input" />
+              </div>
             </div>
           </div>
-        </div>
 
-        <div class="modal-footer">
-          <button @click="closeModal" class="secondary-btn">Cancel</button>
-          <button @click="saveSecret" class="primary-btn">{{ editingTokenId ? 'Update Account' : 'Secure Account' }}</button>
-        </div>
-      </section>
-    </div>
+          <div class="modal-footer">
+            <button @click="closeModal" class="secondary-btn">Cancel</button>
+            <button @click="saveSecret" class="primary-btn">{{ editingTokenId ? 'Update Account' : 'Secure Account' }}</button>
+          </div>
+        </section>
+      </div>
+    </transition>
 
-    <div v-if="showSettingsModal" class="modal-wrap">
-      <div class="modal-backdrop" @click="showSettingsModal = false" />
-      <section class="modal-card">
-        <div class="modal-head">
-          <h2>App Settings</h2>
-          <button @click="showSettingsModal = false" class="icon-btn">
-            <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
-          </button>
-        </div>
-        <AppSettingsPanel
-          :layout-mode="layoutMode"
-          :is-dark-mode="isDarkMode"
-          :hide-otp-by-default="hideOtpByDefault"
-          @update:layout-mode="layoutMode = $event"
-          @update:hide-otp-by-default="hideOtpByDefault = $event"
-          @close="showSettingsModal = false"
-        />
-      </section>
-    </div>
+    <transition name="modal-fade">
+      <div v-if="showSettingsModal" class="modal-wrap">
+        <div class="modal-backdrop" @click="showSettingsModal = false" />
+        <section class="modal-card">
+          <div class="modal-head">
+            <h2>App Settings</h2>
+            <button @click="showSettingsModal = false" class="icon-btn">
+              <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
+            </button>
+          </div>
+          <AppSettingsPanel
+            :layout-mode="layoutMode"
+            :is-dark-mode="isDarkMode"
+            :hide-otp-by-default="hideOtpByDefault"
+            @update:layout-mode="layoutMode = $event"
+            @update:hide-otp-by-default="hideOtpByDefault = $event"
+            @close="showSettingsModal = false"
+            @keyup.esc="showSettingsModal = false"
+          />
+        </section>
+      </div>
+    </transition>
 
-    <div v-if="showSecurityModal" class="modal-wrap">
-      <div class="modal-backdrop" @click="closeSecurityModal" />
-      <section class="modal-card">
-        <div class="modal-head">
-          <h2>Security Settings</h2>
-          <button @click="closeSecurityModal" class="icon-btn">
-            <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
-          </button>
-        </div>
-        <SecuritySettings
-          :session="session"
-          :vault-json="JSON.stringify(tokens)"
-          @logout="handleLogout"
-          @close="closeSecurityModal"
-        />
-      </section>
-    </div>
+    <transition name="modal-fade">
+      <div v-if="showSecurityModal" class="modal-wrap">
+        <div class="modal-backdrop" @click="closeSecurityModal" @keyup.esc="closeSecurityModal" />
+        <section class="modal-card">
+          <div class="modal-head">
+            <h2>Security Settings</h2>
+            <button @click="closeSecurityModal" class="icon-btn">
+              <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
+            </button>
+          </div>
+          <SecuritySettings
+            :session="session"
+            :vault-json="JSON.stringify(tokens)"
+            @logout="handleLogout"
+            @close="closeSecurityModal"
+          />
+        </section>
+      </div>
+    </transition>
   </div>
 </template>
 
@@ -825,6 +1067,7 @@ onMounted(() => {
 .token-grid {
   display: grid;
   gap: 24px;
+  position: relative;
 }
 
 .relaxed-grid {
@@ -869,6 +1112,29 @@ onMounted(() => {
   border-color: #c7d2fe;
 }
 
+.token-filter-move {
+  transition: transform 240ms ease;
+}
+
+.token-filter-enter-active {
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.token-filter-leave-active {
+  transition: opacity 180ms ease;
+  position: absolute;
+  pointer-events: none;
+}
+
+.token-filter-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.token-filter-leave-to {
+  opacity: 0;
+}
+
 .token-card.compact {
   padding: 12px;
 }
@@ -901,12 +1167,24 @@ onMounted(() => {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.avatar-logo {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
 }
 
 .token-card.compact .avatar {
   width: 32px;
   height: 32px;
   font-size: 14px;
+}
+
+.token-card.compact .avatar-logo {
+  width: 18px;
+  height: 18px;
 }
 
 .token-meta {
@@ -1142,6 +1420,107 @@ onMounted(() => {
   font-weight: 700;
 }
 
+.delete-popover {
+  position: fixed;
+  z-index: 80;
+  width: 180px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 14px 28px rgba(15, 23, 42, 0.2);
+  padding: 12px;
+}
+
+.delete-popover p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #334155;
+}
+
+.delete-popover-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.pop-btn {
+  border: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pop-btn.subtle {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.pop-btn.subtle:hover {
+  background: #e2e8f0;
+}
+
+.pop-btn.danger {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.pop-btn.danger:hover {
+  background: #dc2626;
+}
+
+.undo-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 80;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 16px 28px rgba(15, 23, 42, 0.2);
+  padding: 12px 14px;
+  min-width: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.undo-toast p {
+  margin: 0;
+  font-size: 13px;
+  color: #334155;
+}
+
+.undo-btn {
+  border: 0;
+  height: 30px;
+  border-radius: 8px;
+  background: #4f46e5;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 10px;
+  cursor: pointer;
+}
+
+.undo-btn:hover {
+  background: #4338ca;
+}
+
+.undo-fade-enter-active,
+.undo-fade-leave-active {
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.undo-fade-enter-from,
+.undo-fade-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
 .modal-body {
   padding: 24px;
   max-height: min(72vh, 700px);
@@ -1207,6 +1586,12 @@ label {
 
 .text-input.mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
+.field-warning {
+  margin: -6px 0 2px;
+  font-size: 12px;
+  color: #d97706;
 }
 
 .modal-footer {
@@ -1392,10 +1777,34 @@ label {
   border-bottom-color: #1e293b;
 }
 
+.dashboard-page.dark .delete-popover,
+.dashboard-page.dark .undo-toast {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+
+.dashboard-page.dark .delete-popover p,
+.dashboard-page.dark .undo-toast p {
+  color: #cbd5e1;
+}
+
+.dashboard-page.dark .pop-btn.subtle {
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+.dashboard-page.dark .pop-btn.subtle:hover {
+  background: #334155;
+}
+
 .dashboard-page.dark .text-input {
   background: #020617;
   border-color: #1e293b;
   color: #e2e8f0;
+}
+
+.dashboard-page.dark .field-warning {
+  color: #fbbf24;
 }
 
 .dashboard-page.dark .import-box {
@@ -1445,5 +1854,22 @@ label {
     grid-template-columns: 1fr;
   }
 
+}
+
+.modal-fade-enter-active,
+.modal-fade-leave-active {
+  transition: opacity 300ms ease, transform 300ms ease;
+}
+
+.modal-fade-enter-from,
+.modal-fade-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.modal-fade-enter-to,
+.modal-fade-leave-from {
+  opacity: 1;
+  transform: translateY(0);
 }
 </style>
