@@ -44,7 +44,6 @@ const handleLogin = async () => {
       email: email.value,
       password_hash: authHash,
     });
-    console.log('Logged in', loginRes);
 
     const { encrypted_key, encrypted_data, user_id, salt: serverSalt } = loginRes.data;
 

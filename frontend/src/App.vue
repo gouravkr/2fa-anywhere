@@ -28,7 +28,6 @@ const handleLoginSuccess = (data) => {
   }
   const expiry = Date.now() + SESSION_TIMEOUT;
   userSession.value = { ...data, userId };
-  console.log(userSession.value)
   
   if (SESSION_TIMEOUT > 0) {
     sessionStorage.setItem('auth_expiry', expiry.toString());
@@ -92,7 +91,6 @@ const checkSession = async () => {
 
 onMounted(async () => {
   const res = await axios.get(`${API_URL}/check-setup`);
-  console.log('check setup function called');
   if (res.data.setup_required) {
     setupRequired.value = true;
     currentView.value = 'setup'; // Switch to setup view

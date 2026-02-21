@@ -6,6 +6,7 @@ import { encryptData, decryptData } from '../crypto/engine';
 import axios from 'axios';
 import SecuritySettings from './SecuritySettings.vue';
 import AppSettingsPanel from './AppSettingsPanel.vue';
+import AddTokenModal from './AddTokenModal.vue';
 
 const props = defineProps(['session', 'onLogout']);
 
@@ -48,6 +49,7 @@ const newSecret = ref({
   secret: '',
   tags: '',
   category: 'Other',
+  customIconDataUrl: '',
 });
 
 const categoryOptions = ['Social', 'Work', 'Finance', 'Personal', 'Gaming', 'Other'];
@@ -81,6 +83,7 @@ const normalizeToken = (item) => {
     secret: item.secret || '',
     category: item.category || 'Other',
     tags,
+    customIconDataUrl: item.customIconDataUrl || item.customIcon || '',
     createdAt: item.createdAt || Date.now(),
   };
 };
@@ -108,6 +111,14 @@ const handleIssuerIconError = (issuer) => {
   const next = new Set(failedIssuerIconSlugs.value);
   next.add(slug);
   failedIssuerIconSlugs.value = next;
+};
+
+const handleTokenIconError = (token) => {
+  if (token.customIconDataUrl) {
+    token.customIconDataUrl = '';
+    return;
+  }
+  handleIssuerIconError(token.sitename);
 };
 
 const decryptVault = async () => {
@@ -357,6 +368,7 @@ const openAddModal = () => {
     secret: '',
     tags: '',
     category: 'Other',
+    customIconDataUrl: '',
   };
   showAddModal.value = true;
 };
@@ -369,6 +381,7 @@ const startEdit = (token) => {
     secret: token.secret,
     tags: (token.tags || []).join(', '),
     category: token.category || 'Other',
+    customIconDataUrl: token.customIconDataUrl || '',
   };
   otpUri.value = '';
   showAddModal.value = true;
@@ -471,6 +484,7 @@ const saveSecret = async () => {
     username: newSecret.value.username.trim(),
     secret: newSecret.value.secret.trim(),
     category: newSecret.value.category,
+    customIconDataUrl: newSecret.value.customIconDataUrl || '',
     tags: newSecret.value.tags
       .split(',')
       .map((s) => s.trim())
@@ -516,6 +530,7 @@ const closeModal = () => {
     secret: '',
     tags: '',
     category: 'Other',
+    customIconDataUrl: '',
   };
 };
 
@@ -649,12 +664,12 @@ onBeforeUnmount(() => {
             <div class="token-head-left">
               <div class="avatar">
                 <img
-                  v-if="getIssuerIconUrl(t.sitename)"
-                  :src="getIssuerIconUrl(t.sitename)"
+                  v-if="t.customIconDataUrl || getIssuerIconUrl(t.sitename)"
+                  :src="t.customIconDataUrl || getIssuerIconUrl(t.sitename)"
                   :alt="`${t.sitename} icon`"
                   class="avatar-logo"
                   loading="lazy"
-                  @error="handleIssuerIconError(t.sitename)"
+                  @error="handleTokenIconError(t)"
                 />
                 <span v-else>{{ t.sitename?.[0] || '?' }}</span>
               </div>
@@ -728,62 +743,17 @@ onBeforeUnmount(() => {
       </div>
     </transition>
     <transition name="modal-fade">
-      <div v-if="showAddModal" class="modal-wrap">
-        <div class="modal-backdrop" @click="closeModal" />
-        <section class="modal-card wide-modal">
-          <div class="modal-head">
-            <h2>{{ editingTokenId ? 'Edit Account' : 'Add New Account' }}</h2>
-            <button @click="closeModal" class="icon-btn">
-              <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
-            </button>
-          </div>
-
-          <div class="modal-body">
-            <div v-if="!editingTokenId" class="import-box">
-              <label>Quick Import (OTP Auth URI)</label>
-              <input v-model="otpUri" placeholder="Paste otpauth:// URI here..." class="text-input mono" />
-              <p>Example: otpauth://totp/Issuer:user@mail.com?secret=XYZ...</p>
-            </div>
-
-          <div class="input-grid two-col">
-            <div>
-              <label>Service Name</label>
-              <input v-model="newSecret.sitename" placeholder="e.g. Google, Amazon" class="text-input" />
-            </div>
-            <div>
-              <label>Username / Email</label>
-              <input v-model="newSecret.username" placeholder="e.g. name@example.com" class="text-input" />
-            </div>
-          </div>
-          <p v-if="hasDuplicateServiceUser" class="field-warning">
-            Warning: this service and username combination already exists.
-          </p>
-
-          <div>
-            <label>Secret Key</label>
-            <input v-model="newSecret.secret" type="text" placeholder="Paste your 2FA secret here" class="text-input mono" />
-          </div>
-
-            <div class="input-grid two-col">
-              <div>
-                <label>Category</label>
-                <select v-model="newSecret.category" class="text-input">
-                  <option v-for="option in categoryOptions" :key="option">{{ option }}</option>
-                </select>
-              </div>
-              <div>
-                <label>Tags</label>
-                <input v-model="newSecret.tags" placeholder="comma, separated, tags" class="text-input" />
-              </div>
-            </div>
-          </div>
-
-          <div class="modal-footer">
-            <button @click="closeModal" class="secondary-btn">Cancel</button>
-            <button @click="saveSecret" class="primary-btn">{{ editingTokenId ? 'Update Account' : 'Secure Account' }}</button>
-          </div>
-        </section>
-      </div>
+      <AddTokenModal
+        v-if="showAddModal"
+        v-model:otp-uri="otpUri"
+        v-model:new-secret="newSecret"
+        :editing-token-id="editingTokenId"
+        :category-options="categoryOptions"
+        :has-duplicate-service-user="hasDuplicateServiceUser"
+        :is-dark-mode="isDarkMode"
+        @close="closeModal"
+        @save="saveSecret"
+      />
     </transition>
 
     <transition name="modal-fade">
@@ -1402,10 +1372,6 @@ onBeforeUnmount(() => {
   box-shadow: 0 30px 60px rgba(15, 23, 42, 0.3);
 }
 
-.wide-modal {
-  max-width: 680px;
-}
-
 .modal-head {
   padding: 24px;
   border-bottom: 1px solid #e2e8f0;
@@ -1519,79 +1485,6 @@ onBeforeUnmount(() => {
 .undo-fade-leave-to {
   opacity: 0;
   transform: translateY(8px);
-}
-
-.modal-body {
-  padding: 24px;
-  max-height: min(72vh, 700px);
-  overflow-y: auto;
-  display: grid;
-  gap: 16px;
-}
-
-.import-box {
-  border: 1px solid #c7d2fe;
-  background: #eef2ff;
-  border-radius: 16px;
-  padding: 16px;
-}
-
-.import-box p {
-  margin: 8px 0 0;
-  font-size: 10px;
-  color: rgba(79, 70, 229, 0.65);
-}
-
-.input-grid {
-  display: grid;
-  gap: 16px;
-}
-
-.two-col {
-  grid-template-columns: repeat(1, minmax(0, 1fr));
-}
-
-@media (min-width: 768px) {
-  .two-col {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 11px;
-  color: #94a3b8;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 700;
-}
-
-.text-input {
-  width: 100%;
-  height: 46px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
-  color: #0f172a;
-  padding: 0 14px;
-  font-size: 14px;
-  outline: 0;
-}
-
-.text-input:focus {
-  border-color: #6366f1;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
-}
-
-.text-input.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-}
-
-.field-warning {
-  margin: -6px 0 2px;
-  font-size: 12px;
-  color: #d97706;
 }
 
 .modal-footer {
@@ -1795,21 +1688,6 @@ label {
 
 .dashboard-page.dark .pop-btn.subtle:hover {
   background: #334155;
-}
-
-.dashboard-page.dark .text-input {
-  background: #020617;
-  border-color: #1e293b;
-  color: #e2e8f0;
-}
-
-.dashboard-page.dark .field-warning {
-  color: #fbbf24;
-}
-
-.dashboard-page.dark .import-box {
-  background: rgba(79, 70, 229, 0.15);
-  border-color: rgba(129, 140, 248, 0.35);
 }
 
 .dashboard-page.dark .secondary-btn {
