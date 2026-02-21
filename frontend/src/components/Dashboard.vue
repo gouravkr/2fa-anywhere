@@ -1,8 +1,10 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
-import { encryptData, decryptData } from '../crypto/engine';
+import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, LockKeyhole } from 'lucide-vue-next';
 import * as OTPAuth from 'otpauth';
+import { encryptData, decryptData } from '../crypto/engine';
 import axios from 'axios';
+import SecuritySettings from './SecuritySettings.vue';
 
 const props = defineProps(['session', 'onLogout']);
 
@@ -18,6 +20,11 @@ const copiedTokenId = ref('');
 const visibleTokens = ref({});
 const isDarkMode = ref(true);
 const THEME_STORAGE_KEY = 'zeropass_dashboard_theme';
+
+const showSecurityModal = ref(false);
+const closeSecurityModal = () => {
+  showSecurityModal.value = false;
+};
 
 const API_URL = import.meta.env.VITE_API_BASE_URL;
 const TIMER_WINDOW_SECONDS = 30;
@@ -330,9 +337,7 @@ onMounted(() => {
     <header class="top-header">
       <div class="brand-wrap">
         <div class="brand-icon-wrap">
-          <svg viewBox="0 0 24 24" fill="none" class="brand-icon" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2zm10-10V7a4 4 0 0 0-8 0v4h8z" />
-          </svg>
+          <LockKeyhole class="brand-icon" aria-hidden="true" />
         </div>
         <div>
           <h1 class="brand-title">SecureAuth</h1>
@@ -346,22 +351,17 @@ onMounted(() => {
           class="icon-btn"
           :title="isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'"
         >
-          <svg v-if="isDarkMode" viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
-            <path fill-rule="evenodd" d="M10 2a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1zm4 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm-.464 4.95.707.707a1 1 0 0 0 1.414-1.414l-.707-.707a1 1 0 0 0-1.414 1.414zm2.12-10.607a1 1 0 0 1 0 1.414l-.706.707a1 1 0 1 1-1.414-1.414l.707-.707a1 1 0 0 1 1.414 0zM17 11a1 1 0 1 0 0-2h-1a1 1 0 1 0 0 2h1zm-7 4a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0v-1a1 1 0 0 1 1-1zM5.05 6.464A1 1 0 1 0 6.465 5.05l-.708-.707a1 1 0 0 0-1.414 1.414l.707.707zm1.414 8.486-.707.707a1 1 0 0 1-1.414-1.414l.707-.707a1 1 0 0 1 1.414 1.414zM4 11a1 1 0 1 0 0-2H3a1 1 0 0 0 0 2h1z" clip-rule="evenodd" />
-          </svg>
-          <svg v-else viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
-            <path d="M17.293 13.293A8 8 0 0 1 6.707 2.707a8.001 8.001 0 1 0 10.586 10.586z" />
-          </svg>
+          <Sun v-if="isDarkMode" class="icon-sm" aria-hidden="true" />
+          <Moon v-else class="icon-sm" aria-hidden="true" />
         </button>
         <button @click="showSettingsModal = true" class="icon-btn" title="Settings">
-          <svg viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
-            <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 0 1-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 0 1 .947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 0 1 2.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 0 1 2.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 0 1 .947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 0 1-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 0 1-2.287-.947zM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" clip-rule="evenodd" />
-          </svg>
+          <Settings />
+        </button>
+        <button @click="showSecurityModal=true" class="icon-btn" title="Security Settings">
+          <ShieldCheck />
         </button>
         <button @click="handleLogout" class="logout-btn">
-          <svg viewBox="0 0 24 24" fill="none" class="icon-xs" stroke="currentColor" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v1" />
-          </svg>
+          <LogOut class="icon-xs" stroke="currentColor" aria-hidden="true" />
           <span>Logout</span>
         </button>
       </div>
@@ -373,15 +373,11 @@ onMounted(() => {
       </div>
       <div class="toolbar-inner">
         <div class="search-wrap">
-          <svg viewBox="0 0 20 20" fill="currentColor" class="search-icon" aria-hidden="true">
-            <path fill-rule="evenodd" d="M8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM2 8a6 6 0 1 1 10.89 3.476l4.817 4.817a1 1 0 0 1-1.414 1.414l-4.816-4.816A6 6 0 0 1 2 8z" clip-rule="evenodd" />
-          </svg>
+          <Search class="search-icon" aria-hidden="true" />
           <input v-model="searchQuery" type="text" placeholder="Search accounts, usernames, or tags..." class="search-input" />
         </div>
         <button @click="openAddModal" class="add-btn">
-          <svg viewBox="0 0 20 20" fill="currentColor" class="icon-xs" aria-hidden="true">
-            <path fill-rule="evenodd" d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1z" clip-rule="evenodd" />
-          </svg>
+          <Plus class="icon-xs" aria-hidden="true" />
           <span>Add Token</span>
         </button>
       </div>
@@ -430,14 +426,10 @@ onMounted(() => {
             </div>
             <div class="token-head-actions">
               <button @click="startEdit(t)" class="mini-btn" title="Edit account">
-                <svg viewBox="0 0 24 24" fill="none" class="icon-xxs" stroke="currentColor" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 1 1 3.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                </svg>
+                <Pencil class="icon-xxs" aria-hidden="true" />
               </button>
               <button @click="deleteToken(t)" class="mini-btn danger" title="Remove account">
-                <svg viewBox="0 0 24 24" fill="none" class="icon-xxs" stroke="currentColor" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0 1 16.138 21H7.862a2 2 0 0 1-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v3M4 7h16" />
-                </svg>
+                <Trash2 class="icon-xxs" stroke="currentColor" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -450,23 +442,12 @@ onMounted(() => {
               </span>
               <div class="token-code-actions">
                 <button @click="toggleVisibility(t.id)" class="code-btn" :title="visibleTokens[t.id] ? 'Hide code' : 'Show code'">
-                  <svg v-if="visibleTokens[t.id]" viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
-                    <path fill-rule="evenodd" d="M3.707 2.293a1 1 0 0 0-1.414 1.414l14 14a1 1 0 0 0 1.414-1.414l-1.473-1.473A10.014 10.014 0 0 0 19.542 10C18.268 5.943 14.478 3 10 3a9.958 9.958 0 0 0-4.512 1.074l-1.78-1.781zm4.261 4.26 1.514 1.515a2.003 2.003 0 0 1 2.45 2.45l1.514 1.514a4 4 0 0 0-5.478-5.478z" clip-rule="evenodd" />
-                    <path d="M12.454 16.697 9.75 13.992a4 4 0 0 1-3.742-3.741L2.335 6.578A9.98 9.98 0 0 0 .458 10c1.274 4.057 5.065 7 9.542 7 .847 0 1.669-.105 2.454-.303z" />
-                  </svg>
-                  <svg v-else viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
-                    <path d="M10 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" />
-                    <path fill-rule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 1 1-8 0 4 4 0 0 1 8 0z" clip-rule="evenodd" />
-                  </svg>
+                  <Eye v-if="visibleTokens[t.id]"  class="icon-sm" aria-hidden="true" />
+                  <EyeClosed v-else class="icon-sm" aria-hidden="true" />
                 </button>
                 <button @click="copyToClipboard(t)" class="code-btn" :class="{ copied: copiedTokenId === t.id }" title="Copy code" :disabled="!visibleTokens[t.id]">
-                  <svg v-if="copiedTokenId === t.id" viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
-                    <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414 0l-4-4a1 1 0 0 1 1.414-1.414L8 12.586l7.293-7.293a1 1 0 0 1 1.414 0z" clip-rule="evenodd" />
-                  </svg>
-                  <svg v-else viewBox="0 0 20 20" fill="currentColor" class="icon-sm" aria-hidden="true">
-                    <path d="M8 3a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2H9a1 1 0 0 1-1-1z" />
-                    <path d="M6 3a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2 3 3 0 0 1-3 3H9a3 3 0 0 1-3-3z" />
-                  </svg>
+                  <CheckCheck v-if="copiedTokenId === t.id" class="icon-sm" aria-hidden="true" />
+                  <Copy v-else class="icon-sm" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -480,9 +461,7 @@ onMounted(() => {
       </div>
 
       <div v-else class="empty-state">
-        <svg viewBox="0 0 24 24" fill="none" class="empty-icon" stroke="currentColor" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.172 17.172a4 4 0 0 1 5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />
-        </svg>
+        <Frown class="empty-icon" aria-hidden="true" />
         <p class="empty-title">No tokens found</p>
         <p class="empty-copy">Try a different search or add a new account.</p>
       </div>
@@ -496,9 +475,7 @@ onMounted(() => {
         <div class="modal-head">
           <h2>{{ editingTokenId ? 'Edit Account' : 'Add New Account' }}</h2>
           <button @click="closeModal" class="icon-btn">
-            <svg viewBox="0 0 24 24" fill="none" class="icon-sm" stroke="currentColor" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
           </button>
         </div>
 
@@ -552,9 +529,7 @@ onMounted(() => {
         <div class="modal-head">
           <h2>App Settings</h2>
           <button @click="showSettingsModal = false" class="icon-btn">
-            <svg viewBox="0 0 24 24" fill="none" class="icon-sm" stroke="currentColor" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
           </button>
         </div>
 
@@ -586,6 +561,23 @@ onMounted(() => {
         <div class="modal-footer single-end">
           <button @click="showSettingsModal = false" class="done-btn">Done</button>
         </div>
+      </section>
+    </div>
+
+    <div v-if="showSecurityModal" class="modal-wrap">
+      <div class="modal-backdrop" @click="closeSecurityModal" />
+      <section class="modal-card">
+        <div class="modal-head">
+          <h2>Security Settings</h2>
+          <button @click="closeSecurityModal" class="icon-btn">
+            <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
+          </button>
+        </div>
+        <SecuritySettings
+          :session="session"
+          @logout="$emit('logout')"
+          @close="closeSecurityModal"
+        />
       </section>
     </div>
   </div>

@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import axios from 'axios';
+import { Sun, Moon, LockKeyhole } from "lucide-vue-next"; 
 import {
   deriveAuthHash,
   deriveStorageKey,
@@ -76,20 +77,14 @@ const handleSignup = async () => {
     <div class="bg-orb orb-2" />
 
     <button @click="toggleTheme" class="theme-btn" :title="isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'">
-      <svg v-if="isDarkMode" viewBox="0 0 20 20" fill="currentColor" class="icon" aria-hidden="true">
-        <path fill-rule="evenodd" d="M10 2a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1zm4 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm-.464 4.95.707.707a1 1 0 0 0 1.414-1.414l-.707-.707a1 1 0 0 0-1.414 1.414zm2.12-10.607a1 1 0 0 1 0 1.414l-.706.707a1 1 0 1 1-1.414-1.414l.707-.707a1 1 0 0 1 1.414 0zM17 11a1 1 0 1 0 0-2h-1a1 1 0 1 0 0 2h1zm-7 4a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0v-1a1 1 0 0 1 1-1zM5.05 6.464A1 1 0 1 0 6.465 5.05l-.708-.707a1 1 0 0 0-1.414 1.414l.707.707zm1.414 8.486-.707.707a1 1 0 0 1-1.414-1.414l.707-.707a1 1 0 0 1 1.414 1.414zM4 11a1 1 0 1 0 0-2H3a1 1 0 0 0 0 2h1z" clip-rule="evenodd" />
-      </svg>
-      <svg v-else viewBox="0 0 20 20" fill="currentColor" class="icon" aria-hidden="true">
-        <path d="M17.293 13.293A8 8 0 0 1 6.707 2.707a8.001 8.001 0 1 0 10.586 10.586z" />
-      </svg>
+      <Sun v-if="isDarkMode" class="icon-sm" aria-hidden="true" />
+      <Moon v-else class="icon-sm" aria-hidden="true" />
     </button>
 
     <div class="auth-shell">
       <div class="brand-block">
         <div class="brand-icon-wrap">
-          <svg viewBox="0 0 24 24" fill="none" class="brand-icon" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2zm10-10V7a4 4 0 0 0-8 0v4h8z" />
-          </svg>
+          <LockKeyhole class="brand-icon" aria-hidden="true" />
         </div>
         <h1>SecureAuth</h1>
         <p>Enterprise Multi-Factor Authentication</p>

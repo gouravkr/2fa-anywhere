@@ -4,6 +4,7 @@ import Signup from './components/Signup.vue';
 import Login from './components/Login.vue';
 import Dashboard from './components/Dashboard.vue';
 import { clearSession, getSessionKey } from './crypto/session';
+import { b64ToBuf } from './crypto/engine';
 
 const currentView = ref('login');
 const userSession = ref(null);
@@ -23,11 +24,14 @@ const handleLoginSuccess = (data) => {
   }
   const expiry = Date.now() + SESSION_TIMEOUT;
   userSession.value = { ...data, userId };
+  console.log(userSession.value)
   
   if (SESSION_TIMEOUT > 0) {
     sessionStorage.setItem('auth_expiry', expiry.toString());
     sessionStorage.setItem('user_id', String(userId));
     sessionStorage.setItem('enc_data', data.encryptedData);
+    sessionStorage.setItem('user_email', data.email || '');
+    sessionStorage.setItem('user_salt', data.saltB64 || '');
   } else {
     console.log("Session timeout set to zero, running volatile memory mode.")
   }
@@ -55,6 +59,8 @@ const checkSession = async () => {
   const expiry = sessionStorage.getItem('auth_expiry');
   const userId = sessionStorage.getItem('user_id');
   const encData = sessionStorage.getItem('enc_data');
+  const email = sessionStorage.getItem('user_email');
+  const saltB64 = sessionStorage.getItem('user_salt');
 
   if (expiry && Date.now() < parseInt(expiry, 10)) {
     const savedKey = await getSessionKey();
@@ -63,8 +69,10 @@ const checkSession = async () => {
     if (savedKey && parsedUserId !== null) {
       userSession.value = {
         userId: parsedUserId,
+        email: email || '',
         masterKey: savedKey,
         encryptedData: encData || '',
+        salt: saltB64 ? b64ToBuf(saltB64) : null,
       };
       currentView.value = 'dashboard';
       return;

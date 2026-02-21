@@ -6,35 +6,35 @@ export const b64ToBuf = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0)
 
 // Derive the Storage Key from password + salt
 export async function deriveStorageKey(password, saltBuf) {
-    const baseKey = await window.crypto.subtle.importKey(
-        "raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]
-    );
-    return window.crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt: saltBuf, iterations: 600000, hash: "SHA-256" },
-        baseKey,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["encrypt", "decrypt"]
-    );
+  const baseKey = await window.crypto.subtle.importKey(
+    "raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]
+  );
+  return window.crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: saltBuf, iterations: 600000, hash: "SHA-256" },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
 }
 
 // Encrypt any data (JSON or Key) with a given CryptoKey
 export async function encryptData(dataBuf, key) {
-    const iv = window.crypto.getRandomValues(new Uint8Array(12));
-    const encrypted = await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, dataBuf);
-    const combined = new Uint8Array(iv.length + encrypted.byteLength);
-    combined.set(iv);
-    combined.set(new Uint8Array(encrypted), iv.length);
-    return bufToB64(combined);
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, dataBuf);
+  const combined = new Uint8Array(iv.length + encrypted.byteLength);
+  combined.set(iv);
+  combined.set(new Uint8Array(encrypted), iv.length);
+  return bufToB64(combined);
 }
 
 // Decrypt a B64 string with a given CryptoKey
 export async function decryptData(b64Data, key) {
-    const combined = b64ToBuf(b64Data);
-    const iv = combined.slice(0, 12);
-    const ciphertext = combined.slice(12);
-    const decryptedBuf = await window.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
-    return decryptedBuf;
+  const combined = b64ToBuf(b64Data);
+  const iv = combined.slice(0, 12);
+  const ciphertext = combined.slice(12);
+  const decryptedBuf = await window.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+  return decryptedBuf;
 }
 
 /**
@@ -42,17 +42,17 @@ export async function decryptData(b64Data, key) {
  * This ensures the server never sees the raw password.
  */
 export async function deriveAuthHash(password, saltBuf) {
-    const authKeyBase = await window.crypto.subtle.importKey(
-        "raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]
-    );
+  const authKeyBase = await window.crypto.subtle.importKey(
+    "raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]
+  );
 
-    const authDerivedBits = await window.crypto.subtle.deriveBits(
-        { name: "PBKDF2", salt: saltBuf, iterations: 600000, hash: "SHA-256" },
-        authKeyBase,
-        256
-    );
+  const authDerivedBits = await window.crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: saltBuf, iterations: 600000, hash: "SHA-256" },
+    authKeyBase,
+    256
+  );
 
-    return bufToB64(new Uint8Array(authDerivedBits));
+  return bufToB64(new Uint8Array(authDerivedBits));
 }
 
 /**
@@ -60,24 +60,67 @@ export async function deriveAuthHash(password, saltBuf) {
  * using the provided Storage Key.
  */
 export async function generateAndWrapMasterKey(storageKey) {
-    // 1. Generate a new random 256-bit Master Key
-    const masterKeyRaw = window.crypto.getRandomValues(new Uint8Array(32));
+  // 1. Generate a new random 256-bit Master Key
+  const masterKeyRaw = window.crypto.getRandomValues(new Uint8Array(32));
 
-    // 2. Encrypt (Wrap) the Master Key using the Storage Key
-    const iv = window.crypto.getRandomValues(new Uint8Array(12));
-    const encryptedMasterKey = await window.crypto.subtle.encrypt(
-        { name: "AES-GCM", iv: iv },
-        storageKey,
-        masterKeyRaw
-    );
+  // 2. Encrypt (Wrap) the Master Key using the Storage Key
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const encryptedMasterKey = await window.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv },
+    storageKey,
+    masterKeyRaw
+  );
 
-    // 3. Combine IV and Ciphertext for storage
-    const combined = new Uint8Array(iv.length + encryptedMasterKey.byteLength);
-    combined.set(iv);
-    combined.set(new Uint8Array(encryptedMasterKey), iv.length);
+  // 3. Combine IV and Ciphertext for storage
+  const combined = new Uint8Array(iv.length + encryptedMasterKey.byteLength);
+  combined.set(iv);
+  combined.set(new Uint8Array(encryptedMasterKey), iv.length);
 
-    return {
-        masterKeyRaw, // To be used immediately to encrypt the empty initial vault
-        encryptedKeyB64: bufToB64(combined) // To be sent to the backend
-    };
+  return {
+    masterKeyRaw, // To be used immediately to encrypt the empty initial vault
+    encryptedKeyB64: bufToB64(combined) // To be sent to the backend
+  };
+}
+
+
+export async function rewrapMasterKey(masterKeyRaw, newStorageKey) {
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+
+  const encryptedMasterKey = await window.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv },
+    newStorageKey,
+    masterKeyRaw
+  );
+
+  const combined = new Uint8Array(iv.length + encryptedMasterKey.byteLength);
+  combined.set(iv);
+  combined.set(new Uint8Array(encryptedMasterKey), iv.length);
+
+  return bufToB64(combined);
+}
+
+
+/**
+ * 1. Generates a brand new Master Key.
+ * 2. Re-encrypts existing data with the new Master Key.
+ * 3. Wraps the new Master Key with the new Storage Key.
+ */
+export async function rotateAndEncryptAll(oldDataRaw, newStorageKey) {
+  // 1. Generate new 256-bit Master Key
+  const newMasterKeyRaw = window.crypto.getRandomValues(new Uint8Array(32));
+  const newMasterKey = await window.crypto.subtle.importKey(
+    "raw", newMasterKeyRaw, "AES-GCM", true, ["encrypt", "decrypt"]
+  );
+
+  // 2. Re-encrypt the user's data with the NEW Master Key
+  // Note: oldDataRaw should be the ALREADY DECRYPTED vault (the JSON string)
+  const newEncryptedData = await encryptData(new TextEncoder().encode(oldDataRaw), newMasterKey);
+
+  // 3. Wrap the new Master Key with the NEW Storage Key
+  const newEncryptedKeyB64 = await rewrapMasterKey(newMasterKeyRaw, newStorageKey);
+
+  return {
+    newEncryptedKey: newEncryptedKeyB64,
+    newEncryptedData: newEncryptedData
+  };
 }
