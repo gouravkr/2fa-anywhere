@@ -1,12 +1,13 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
-import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, LockKeyhole } from 'lucide-vue-next';
+import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, LockKeyhole, Import } from 'lucide-vue-next';
 import * as OTPAuth from 'otpauth';
 import { encryptData, decryptData } from '../crypto/engine';
 import axios from 'axios';
 import SecuritySettings from './SecuritySettings.vue';
 import AppSettingsPanel from './AppSettingsPanel.vue';
 import AddTokenModal from './AddTokenModal.vue';
+import BulkImport from './BulkImport.vue';
 
 const props = defineProps(['session', 'onLogout']);
 
@@ -36,6 +37,8 @@ let undoTimeoutId;
 let timerIntervalId;
 
 const showSecurityModal = ref(false);
+const showImportModal = ref(false);
+
 const closeSecurityModal = () => {
   showSecurityModal.value = false;
 };
@@ -619,6 +622,10 @@ onBeforeUnmount(() => {
           <Plus class="icon-xs" aria-hidden="true" />
           <span>Add Token</span>
         </button>
+        <button @click="showImportModal=true" class="import-btn">
+          <Import class="icon-xs" aria-hidden="true" />
+          
+        </button>
       </div>
       <div class="quick-filters" v-if="topFirstLetters.length || topFirstTwoLetters.length">
         <div class="quick-filter-row" v-if="topFirstLetters.length && searchQuery.length == 0">
@@ -794,6 +801,24 @@ onBeforeUnmount(() => {
             :vault-json="JSON.stringify(tokens)"
             @logout="handleLogout"
             @close="closeSecurityModal"
+          />
+        </section>
+      </div>
+    </transition>
+
+    <transition name="modal-fade">
+      <div v-if="showImportModal" class="modal-wrap">
+        <div class="modal-backdrop" @click="showImportModal = false" />
+        <section class="modal-card wide-modal">
+          <div class="modal-head">
+            <h2>Bulk import</h2>
+            <button @click="showImportModal = false" class="icon-btn">
+              <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
+            </button>
+          </div>
+          <BulkImport 
+            :is-dark-mode="isDarkMode"
+            :existing-tokens="tokens"
           />
         </section>
       </div>
@@ -1011,7 +1036,7 @@ onBeforeUnmount(() => {
 .add-btn {
   height: 42px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 12px 0 0 12px;
   background: #4f46e5;
   color: #fff;
   padding: 0 18px;
@@ -1025,6 +1050,24 @@ onBeforeUnmount(() => {
 }
 
 .add-btn:hover { background: #6366f1; }
+
+.import-btn {
+  height: 42px;
+  border: 0;
+  border-radius: 0 12px 12px 0;
+  background: #4f46e5;
+  color: #fff;
+  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 18px rgba(79, 70, 229, 0.2);
+  margin-left: -14px;
+}
+
+.import-btn:hover { background: #6366f1; }
 
 .main-content {
   flex: 1;
@@ -1364,12 +1407,22 @@ onBeforeUnmount(() => {
 .modal-card {
   position: relative;
   width: 100%;
-  max-width: 440px;
+  max-width: 500px;
   border-radius: 24px;
   overflow: hidden;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   box-shadow: 0 30px 60px rgba(15, 23, 42, 0.3);
+}
+
+.wide-modal {
+  max-width: 760px;
+}
+
+@media (min-width: 1024px) {
+  .wide-modal {
+    max-width: 980px;
+  }
 }
 
 .modal-head {
