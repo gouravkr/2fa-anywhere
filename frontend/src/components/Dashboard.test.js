@@ -111,3 +111,96 @@ test('adds a single token and syncs the updated vault', async () => {
     customIconDataUrl: '',
   });
 });
+
+test('imports bulk tokens and syncs the updated vault', async () => {
+  vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8081/api/v1');
+
+  const existingToken = {
+    id: 'existing-1',
+    sitename: 'Google',
+    username: 'user@example.com',
+    secret: 'EXISTINGSECRET',
+    category: 'Personal',
+    tags: ['email'],
+    customIconDataUrl: '',
+    createdAt: 1600000000000,
+  };
+
+  const decryptDataMock = vi
+    .fn()
+    .mockResolvedValue(new TextEncoder().encode(JSON.stringify([existingToken])));
+  const encryptDataMock = vi.fn().mockResolvedValue('encrypted-import-blob');
+  const axiosPostMock = vi.fn().mockResolvedValue({ data: { message: 'ok' } });
+
+  vi.doMock('../crypto/engine', () => ({
+    decryptData: decryptDataMock,
+    encryptData: encryptDataMock,
+  }));
+  vi.doMock('axios', () => ({
+    default: {
+      post: axiosPostMock,
+    },
+  }));
+
+  const { default: Dashboard } = await import('./Dashboard.vue');
+
+  const wrapper = shallowMount(Dashboard, {
+    props: {
+      session: {
+        userId: 123,
+        masterKey: { type: 'secret' },
+        encryptedData: 'vault-blob',
+      },
+      onLogout: vi.fn(),
+    },
+    global: {
+      stubs: {
+        AddTokenModal: true,
+        AppSettingsPanel: true,
+        SecuritySettings: true,
+        BulkImport: true,
+      },
+    },
+  });
+
+  await flushPromises();
+
+  const importedToken = {
+    id: 'import-1',
+    rawUri: 'otpauth://totp/GitHub:dev@example.com?secret=ABCDEF123456',
+    sitename: 'GitHub',
+    username: 'dev@example.com',
+    secret: 'ABCDEF123456',
+    category: 'Work',
+    tags: ['work', 'devops'],
+    customIconDataUrl: '',
+    createdAt: 1700000000000,
+  };
+
+  await wrapper.vm.importTokens([importedToken]);
+  await flushPromises();
+
+  const expectedImportedToken = {
+    id: 'import-1',
+    sitename: 'GitHub',
+    username: 'dev@example.com',
+    secret: 'ABCDEF123456',
+    category: 'Work',
+    tags: ['work', 'devops'],
+    customIconDataUrl: '',
+    createdAt: 1700000000000,
+  };
+  const expectedTokens = [expectedImportedToken, existingToken];
+  expect(JSON.parse(new TextDecoder().decode(encryptDataMock.mock.calls[0][0]))).toEqual(
+    expectedTokens,
+  );
+  expect(axiosPostMock).toHaveBeenCalledWith(
+    'http://localhost:8081/api/v1/sync',
+    {
+      user_id: 123,
+      encrypted_data: 'encrypted-import-blob',
+    },
+  );
+  expect(wrapper.vm.tokens).toEqual(expectedTokens);
+  expect(wrapper.vm.showImportModal).toBe(false);
+});

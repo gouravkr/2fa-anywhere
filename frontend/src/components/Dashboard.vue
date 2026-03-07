@@ -153,6 +153,49 @@ const syncVault = async (updatedList) => {
   });
 };
 
+const toDupKey = (sitename, username) =>
+  `${(sitename || '').trim().toLowerCase()}::${(username || '').trim().toLowerCase()}`;
+
+const getSessionUserId = () => {
+  const userId = Number.parseInt(String(props.session?.userId), 10);
+  return Number.isFinite(userId) ? userId : null;
+};
+
+const resetNewSecret = () => {
+  newSecret.value = {
+    sitename: '',
+    username: '',
+    secret: '',
+    tags: '',
+    category: 'Other',
+    customIconDataUrl: '',
+  };
+};
+
+const persistTokenList = async (updatedList) => {
+  const userId = getSessionUserId();
+  if (userId === null) {
+    throw new Error('Invalid session user ID');
+  }
+
+  await syncVault(updatedList);
+  tokens.value = updatedList;
+};
+
+const toTokenPayload = (token) => ({
+  sitename: (token?.sitename || '').trim(),
+  username: (token?.username || '').trim(),
+  secret: (token?.secret || '').trim(),
+  category: token?.category || 'Other',
+  customIconDataUrl: token?.customIconDataUrl || '',
+  tags: Array.isArray(token?.tags)
+    ? token.tags.map((tag) => String(tag).trim()).filter(Boolean)
+    : String(token?.tags || '')
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+});
+
 const onKeyDown = (e) => {
   if (e.key !== 'Escape') return;
 
@@ -365,14 +408,7 @@ const applySearchPrefix = (prefix) => {
 const openAddModal = () => {
   editingTokenId.value = null;
   otpUri.value = '';
-  newSecret.value = {
-    sitename: '',
-    username: '',
-    secret: '',
-    tags: '',
-    category: 'Other',
-    customIconDataUrl: '',
-  };
+  resetNewSecret();
   showAddModal.value = true;
 };
 
@@ -476,23 +512,7 @@ const saveSecret = async () => {
     return;
   }
 
-  const userId = Number.parseInt(String(props.session?.userId), 10);
-  if (!Number.isFinite(userId)) {
-    alert('Invalid session user ID');
-    return;
-  }
-
-  const payload = {
-    sitename: newSecret.value.sitename.trim(),
-    username: newSecret.value.username.trim(),
-    secret: newSecret.value.secret.trim(),
-    category: newSecret.value.category,
-    customIconDataUrl: newSecret.value.customIconDataUrl || '',
-    tags: newSecret.value.tags
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-  };
+  const payload = toTokenPayload(newSecret.value);
 
   try {
     const updatedList = editingTokenId.value
@@ -508,18 +528,50 @@ const saveSecret = async () => {
           ...tokens.value,
         ];
 
-    await axios.post(`${API_URL}/sync`, {
-      user_id: userId,
-      encrypted_data: await encryptData(
-        new TextEncoder().encode(JSON.stringify(updatedList)),
-        props.session.masterKey,
-      ),
-    });
-
-    tokens.value = updatedList;
+    await persistTokenList(updatedList);
     closeModal();
   } catch (e) {
-    alert('Sync failed');
+    alert(e?.message === 'Invalid session user ID' ? e.message : 'Sync failed');
+  }
+};
+
+const importTokens = async (importedTokens) => {
+  const nextTokens = Array.isArray(importedTokens) ? importedTokens : [];
+  if (nextTokens.length === 0) {
+    alert('No valid tokens available to import');
+    return;
+  }
+
+  const existingKeys = new Set(tokens.value.map((token) => toDupKey(token.sitename, token.username)));
+  const seenImportedKeys = new Set();
+
+  const normalizedTokens = [];
+  for (const token of nextTokens) {
+    const payload = toTokenPayload(token);
+    if (!payload.sitename || !payload.secret) {
+      alert('Imported tokens must include a site name and secret');
+      return;
+    }
+
+    const key = toDupKey(payload.sitename, payload.username);
+    if (payload.username && (existingKeys.has(key) || seenImportedKeys.has(key))) {
+      alert('Duplicate service and username combinations cannot be imported');
+      return;
+    }
+
+    if (payload.username) seenImportedKeys.add(key);
+    normalizedTokens.push({
+      ...payload,
+      id: token?.id || crypto.randomUUID(),
+      createdAt: token?.createdAt || Date.now(),
+    });
+  }
+
+  try {
+    await persistTokenList([...normalizedTokens, ...tokens.value]);
+    showImportModal.value = false;
+  } catch (e) {
+    alert(e?.message === 'Invalid session user ID' ? e.message : 'Import failed');
   }
 };
 
@@ -527,14 +579,7 @@ const closeModal = () => {
   showAddModal.value = false;
   editingTokenId.value = null;
   otpUri.value = '';
-  newSecret.value = {
-    sitename: '',
-    username: '',
-    secret: '',
-    tags: '',
-    category: 'Other',
-    customIconDataUrl: '',
-  };
+  resetNewSecret();
 };
 
 onMounted(() => {
@@ -819,6 +864,7 @@ onBeforeUnmount(() => {
           <BulkImport 
             :is-dark-mode="isDarkMode"
             :existing-tokens="tokens"
+            @import="importTokens"
           />
         </section>
       </div>
