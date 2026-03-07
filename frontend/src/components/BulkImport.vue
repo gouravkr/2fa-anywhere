@@ -42,30 +42,64 @@ otpauth://totp/Google:user@example.com?secret=UVWXYZ..."
 
           <div class="preview-table-wrap">
             <table class="preview-table">
+              <colgroup>
+                <col class="col-line" />
+                <col class="col-service" />
+                <col class="col-username" />
+                <col class="col-category" />
+                <col class="col-tags" />
+                <col class="col-status" />
+                <col class="col-action" />
+              </colgroup>
               <thead>
                 <tr>
                   <th>#</th>
                   <th>Service</th>
                   <th>Username</th>
+                  <th>Category</th>
+                  <th>Tags</th>
                   <th>Status</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-if="rawLineCount === 0">
-                  <td colspan="5" class="placeholder-row">
+                  <td colspan="7" class="placeholder-row">
                     Preview will appear after you paste URI lines.
                   </td>
                 </tr>
                 <tr v-else-if="previewRows.length === 0">
-                  <td colspan="5" class="placeholder-row">
+                  <td colspan="7" class="placeholder-row">
                     Click “Parse & Preview” to validate the pasted lines.
                   </td>
                 </tr>
                 <tr v-for="row in previewRows" :key="row.lineNumber">
                   <td>{{ row.lineNumber }}</td>
-                  <td>{{ row.service || '—' }}</td>
+                  <td>{{ row.sitename || '—' }}</td>
                   <td>{{ row.username || '—' }}</td>
+                  <td>
+                    <select
+                      v-model="row.category"
+                      class="row-field row-select"
+                      :disabled="!row.isValid"
+                    >
+                      <option v-for="option in categoryOptions" :key="option" :value="option">
+                        {{ option }}
+                      </option>
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      v-model="row.tags"
+                      class="row-field row-select row-tags-select"
+                      multiple
+                      :disabled="!row.isValid"
+                    >
+                      <option v-for="option in tagOptions" :key="option" :value="option">
+                        {{ option }}
+                      </option>
+                    </select>
+                  </td>
                   <td>
                     <span
                       class="status-pill"
@@ -98,7 +132,16 @@ otpauth://totp/Google:user@example.com?secret=UVWXYZ..."
       <button class="secondary-btn" type="button" :disabled="rawLineCount === 0" @click="parseUris">
         Parse & Preview
       </button>
-      <button class="primary-btn" type="button" disabled>Import Tokens</button>
+      <span class="import-btn-wrap" :title="importButtonTooltip">
+        <button
+          class="primary-btn"
+          type="button"
+          :disabled="isImportDisabled"
+          @click="emitImport"
+        >
+          Import Tokens
+        </button>
+      </span>
     </div>
   </div>
 </template>
@@ -117,9 +160,12 @@ const props = defineProps({
     default: () => [],
   },
 });
+const emit = defineEmits(['import']);
 
 const rawInput = ref('');
 const previewRows = ref([]);
+const categoryOptions = ['Social', 'Work', 'Finance', 'Personal', 'Gaming', 'Other'];
+const tagOptions = ['Email', 'Work', 'Personal', 'Cloud', 'Dev', 'Finance', 'Social', 'Backup'];
 const effectiveDarkMode = computed(
   () =>
     props.isDarkMode ||
@@ -131,9 +177,32 @@ const rawLineCount = computed(() =>
     .map((line) => line.trim())
     .filter(Boolean).length,
 );
+const importableRows = computed(() =>
+  previewRows.value
+    .filter((row) => row.isValid && !row.isDuplicate)
+    .map(({ isValid, isDuplicate, error, lineNumber, ...token }) => token),
+);
 const validCount = computed(() => previewRows.value.filter((r) => r.isValid).length);
 const invalidCount = computed(() => previewRows.value.filter((r) => !r.isValid).length);
 const duplicateCount = computed(() => previewRows.value.filter((r) => r.isDuplicate).length);
+const isImportDisabled = computed(
+  () => importableRows.value.length === 0 || duplicateCount.value > 0,
+);
+const importButtonTooltip = computed(() => {
+  if (duplicateCount.value > 0) {
+    return 'Remove duplicate rows before importing tokens.';
+  }
+  if (rawLineCount.value === 0) {
+    return 'Paste one or more OTPAuth URIs to begin.';
+  }
+  if (previewRows.value.length === 0) {
+    return 'Parse the pasted URIs before importing.';
+  }
+  if (importableRows.value.length === 0) {
+    return 'No valid tokens are available to import.';
+  }
+  return 'Import parsed tokens.';
+});
 
 const toDupKey = (service, username) =>
   `${(service || '').trim().toLowerCase()}::${(username || '').trim().toLowerCase()}`;
@@ -162,28 +231,47 @@ const parseUris = () => {
       }
 
       const parsed = OTPAuth.URI.parse(line);
-      const service = parsed?.issuer || '';
+      const sitename = parsed?.issuer || '';
       const username = parsed?.label || '';
-      const key = toDupKey(service, username);
+      const secret = parsed?.secret?.base32 || '';
+      const key = toDupKey(sitename, username);
       const isDuplicate =
-        Boolean(service && username) && (seenExistingKeys.has(key) || seenParsedKeys.has(key));
-      if (!isDuplicate && service && username) seenParsedKeys.add(key);
+        Boolean(sitename && username) && (seenExistingKeys.has(key) || seenParsedKeys.has(key));
+      if (!secret) {
+        throw new Error('Secret is missing from URI');
+      }
+      if (!sitename) {
+        throw new Error('Issuer is missing from URI');
+      }
+      if (!isDuplicate && sitename && username) seenParsedKeys.add(key);
 
       nextRows.push({
         lineNumber: index + 1,
-        service,
+        id: crypto.randomUUID(),
+        rawUri: line,
+        sitename,
         username,
+        secret,
+        category: 'Other',
+        tags: [],
+        customIconDataUrl: '',
+        createdAt: Date.now(),
         isValid: !isDuplicate,
         isDuplicate,
-        // error: isDuplicate
-        //   ? 'Duplicate service + username. Remove or edit this row.'
-        //   : '',
+        error: isDuplicate ? 'Duplicate service + username. Remove this row to continue.' : '',
       });
     } catch (err) {
       nextRows.push({
         lineNumber: index + 1,
-        service: '',
+        id: crypto.randomUUID(),
+        rawUri: line,
+        sitename: '',
         username: '',
+        secret: '',
+        category: 'Other',
+        tags: [],
+        customIconDataUrl: '',
+        createdAt: Date.now(),
         isValid: false,
         isDuplicate: false,
         error: err?.message || 'Invalid URI',
@@ -196,6 +284,11 @@ const parseUris = () => {
 
 const removePreviewRow = (lineNumber) => {
   previewRows.value = previewRows.value.filter((row) => row.lineNumber !== lineNumber);
+};
+
+const emitImport = () => {
+  if (isImportDisabled.value) return;
+  emit('import', importableRows.value);
 };
 </script>
 
@@ -221,12 +314,6 @@ const removePreviewRow = (lineNumber) => {
   display: grid;
   gap: 14px;
   grid-template-columns: 1fr;
-}
-
-@media (min-width: 900px) {
-  .bulk-layout {
-    grid-template-columns: 1.1fr 1fr;
-  }
 }
 
 .bulk-pane {
@@ -303,17 +390,18 @@ const removePreviewRow = (lineNumber) => {
   border-radius: 10px;
   overflow: auto;
   background: #ffffff;
-  max-height: 320px;
+  max-height: 420px;
 }
 
 .preview-table {
   width: 100%;
   border-collapse: collapse;
-  table-layout: fixed;
+  table-layout: auto;
 }
 
 .preview-table th,
 .preview-table td {
+  vertical-align: top;
   text-align: left;
   padding: 10px 12px;
   font-size: 12px;
@@ -324,6 +412,54 @@ const removePreviewRow = (lineNumber) => {
   background: #f8fafc;
   color: #64748b;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.row-field {
+  width: 100%;
+  border: 1px solid #dbe3ee;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.row-select {
+  min-width: 100%;
+}
+
+.row-tags-select {
+  min-width: 220px;
+  min-height: 96px;
+}
+
+.col-line {
+  width: 52px;
+}
+
+.col-service {
+  width: 18%;
+}
+
+.col-username {
+  width: 20%;
+}
+
+.col-category {
+  width: 140px;
+}
+
+.col-tags {
+  width: 260px;
+}
+
+.col-status {
+  width: 180px;
+}
+
+.col-action {
+  width: 72px;
 }
 
 .status-pill {
@@ -385,6 +521,10 @@ const removePreviewRow = (lineNumber) => {
   gap: 10px;
 }
 
+.import-btn-wrap {
+  display: inline-flex;
+}
+
 .secondary-btn,
 .primary-btn {
   height: 40px;
@@ -417,6 +557,16 @@ const removePreviewRow = (lineNumber) => {
 .bulk-import.dark .preview-table th,
 .bulk-import.dark .placeholder-row {
   color: #94a3b8;
+}
+
+.bulk-import.dark .bulk-textarea,
+.bulk-import.dark .preview-shell,
+.bulk-import.dark .stat-card,
+.bulk-import.dark .preview-table-wrap,
+.bulk-import.dark .row-field {
+  background: #0f172a;
+  border-color: #1e293b;
+  color: #e2e8f0;
 }
 
 .bulk-import.dark .bulk-textarea,
