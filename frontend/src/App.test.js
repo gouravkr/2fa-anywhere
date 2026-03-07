@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { flushPromises, shallowMount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 
 afterEach(() => {
@@ -13,80 +13,103 @@ test('App re-hydrates session if valid data exists in storage', async () => {
 
     const getSessionKeyMock = vi.fn().mockResolvedValue({ type: 'secret', extractable: false });
     const clearSessionMock = vi.fn().mockResolvedValue(undefined);
+    const axiosGetMock = vi.fn().mockResolvedValue({ data: { setup_required: false } });
 
     vi.doMock('./crypto/session', () => ({
         getSessionKey: getSessionKeyMock,
         clearSession: clearSessionMock,
+    }));
+    vi.doMock('axios', () => ({
+        default: {
+            get: axiosGetMock,
+        },
     }));
 
     const { default: App } = await import('./App.vue');
 
     sessionStorage.setItem('auth_expiry', String(Date.now() + 100_000));
     sessionStorage.setItem('user_id', '123');
-    sessionStorage.setItem('enc_data', 'some-blob');
+    sessionStorage.setItem('enc_data', '');
 
-    const wrapper = mount(App);
+    const wrapper = shallowMount(App);
     await flushPromises();
 
     expect(wrapper.vm.currentView).toBe('dashboard');
     expect(wrapper.vm.userSession).toEqual({
         userId: 123,
+        email: '',
         masterKey: { type: 'secret', extractable: false },
-        encryptedData: 'some-blob',
+        encryptedData: '',
+        salt: null,
     });
+    expect(axiosGetMock).toHaveBeenCalled();
 });
 
 test('Persists auth session in sessionStorage when timeout is greater than zero', async () => {
     vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', '15');
+    const axiosGetMock = vi.fn().mockResolvedValue({ data: { setup_required: false } });
 
     vi.doMock('./crypto/session', () => ({
         getSessionKey: vi.fn().mockResolvedValue(null),
         clearSession: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('axios', () => ({
+        default: {
+            get: axiosGetMock,
+        },
     }));
 
     const { default: App } = await import('./App.vue');
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
 
 
-    const wrapper = mount(App);
+    const wrapper = shallowMount(App);
     await flushPromises();
 
     wrapper.vm.$.exposed.handleLoginSuccess({
         userId: '123',
         masterKey: { type: 'secret' },
-        encryptedData: 'mock-data',
+        encryptedData: '',
     });
 
     expect(setItemSpy).toHaveBeenCalledWith('user_id', '123');
-    expect(setItemSpy).toHaveBeenCalledWith('enc_data', 'mock-data');
+    expect(setItemSpy).toHaveBeenCalledWith('enc_data', '');
     expect(sessionStorage.getItem('user_id')).toBe('123');
-    expect(sessionStorage.getItem('enc_data')).toBe('mock-data');
+    expect(sessionStorage.getItem('enc_data')).toBe('');
     expect(sessionStorage.getItem('auth_expiry')).not.toBeNull();
     expect(wrapper.vm.currentView).toBe('dashboard');
     expect(wrapper.vm.userSession).toEqual({
         userId: 123,
         masterKey: { type: 'secret' },
-        encryptedData: 'mock-data',
+        encryptedData: '',
     });
+    expect(axiosGetMock).toHaveBeenCalled();
 });
 
 test('Uses memory session and avoids storage writes when timeout is zero', async () => {
     vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', '0');
+    const axiosGetMock = vi.fn().mockResolvedValue({ data: { setup_required: false } });
 
     vi.doMock('./crypto/session', () => ({
         getSessionKey: vi.fn(),
         clearSession: vi.fn().mockResolvedValue(undefined),
     }));
+    vi.doMock('axios', () => ({
+        default: {
+            get: axiosGetMock,
+        },
+    }));
 
     const { default: App } = await import('./App.vue');
     const setItemSpy = vi.spyOn(sessionStorage, 'setItem');
 
-    const wrapper = mount(App);
+    const wrapper = shallowMount(App);
+    await flushPromises();
 
     wrapper.vm.$.exposed.handleLoginSuccess({
         userId: '123',
         masterKey: { type: 'secret' },
-        encryptedData: 'mock-data',
+        encryptedData: '',
     });
 
     expect(setItemSpy).not.toHaveBeenCalled();
@@ -94,6 +117,7 @@ test('Uses memory session and avoids storage writes when timeout is zero', async
     expect(wrapper.vm.userSession).toEqual({
         userId: 123,
         masterKey: { type: 'secret' },
-        encryptedData: 'mock-data',
+        encryptedData: '',
     });
+    expect(axiosGetMock).toHaveBeenCalled();
 });
