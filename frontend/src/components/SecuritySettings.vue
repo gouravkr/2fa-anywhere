@@ -175,6 +175,9 @@ const handleUpdate = async () => {
     if (!props.session?.masterKey) {
       throw new Error('Session key is missing. Please log in again.');
     }
+    if (!props.session?.token) {
+      throw new Error('Authentication token is missing. Please log in again.');
+    }
 
     const newSalt = window.crypto.getRandomValues(new Uint8Array(16));
 
@@ -202,7 +205,11 @@ const handleUpdate = async () => {
       payload.new_encrypted_key = await rewrapMasterKey(rawMasterKey, newStorageKey);
     }
 
-    await axios.post(`${API_URL}/update-security`, payload);
+    await axios.post(`${API_URL}/update-security`, payload, {
+      headers: {
+        Authorization: `Bearer ${props.session.token}`,
+      },
+    });
 
     message.value = 'Success! Logging you out for security...';
     setTimeout(() => emit('logout'), 1000);

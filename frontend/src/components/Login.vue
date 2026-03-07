@@ -45,7 +45,14 @@ const handleLogin = async () => {
       password_hash: authHash,
     });
 
-    const { encrypted_key, encrypted_data, user_id, salt: serverSalt } = loginRes.data;
+    const {
+      encrypted_key,
+      encrypted_data,
+      user_id,
+      salt: serverSalt,
+      token,
+      is_admin: isAdmin,
+    } = loginRes.data;
 
     const combinedKeyBuf = b64ToBuf(encrypted_key);
     const iv = combinedKeyBuf.slice(0, 12);
@@ -71,6 +78,8 @@ const handleLogin = async () => {
       email: email.value.trim(),
       masterKey,
       encryptedData: encrypted_data,
+      token: token || '',
+      isAdmin: Boolean(isAdmin),
       salt: serverSalt ? b64ToBuf(serverSalt) : salt,
       saltB64: serverSalt || saltRes.data.kdf_salt,
     });

@@ -18,7 +18,7 @@ const searchQuery = ref('');
 const showAddModal = ref(false);
 const showSettingsModal = ref(false);
 const otpUri = ref('');
-const layoutMode = ref('relaxed');
+const layoutMode = ref('compact');
 const editingTokenId = ref(null);
 const copiedTokenId = ref('');
 const visibleTokens = ref({});
@@ -45,6 +45,7 @@ const closeSecurityModal = () => {
 
 const API_URL = import.meta.env.VITE_API_BASE_URL;
 const TIMER_WINDOW_SECONDS = 30;
+const SESSION_TIMEOUT_MINUTES = parseInt(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES) || 0;
 
 const newSecret = ref({
   sitename: '',
@@ -150,7 +151,11 @@ const syncVault = async (updatedList) => {
   await axios.post(`${API_URL}/sync`, {
     user_id: props.session.userId,
     encrypted_data: encryptedBlob,
-  });
+  }, getAuthConfig());
+
+  if (SESSION_TIMEOUT_MINUTES > 0) {
+    sessionStorage.setItem('enc_data', encryptedBlob);
+  }
 };
 
 const toDupKey = (sitename, username) =>
@@ -159,6 +164,19 @@ const toDupKey = (sitename, username) =>
 const getSessionUserId = () => {
   const userId = Number.parseInt(String(props.session?.userId), 10);
   return Number.isFinite(userId) ? userId : null;
+};
+
+const getAuthConfig = () => {
+  const token = String(props.session?.token || '').trim();
+  if (!token) {
+    throw new Error('Authentication token is missing. Please log in again.');
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  };
 };
 
 const resetNewSecret = () => {

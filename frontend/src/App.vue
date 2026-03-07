@@ -35,6 +35,8 @@ const handleLoginSuccess = (data) => {
     sessionStorage.setItem('enc_data', data.encryptedData);
     sessionStorage.setItem('user_email', data.email || '');
     sessionStorage.setItem('user_salt', data.saltB64 || '');
+    sessionStorage.setItem('auth_token', data.token || '');
+    sessionStorage.setItem('is_admin', data.isAdmin ? 'true' : 'false');
   } else {
     console.log("Session timeout set to zero, running volatile memory mode.")
   }
@@ -64,6 +66,8 @@ const checkSession = async () => {
   const encData = sessionStorage.getItem('enc_data');
   const email = sessionStorage.getItem('user_email');
   const saltB64 = sessionStorage.getItem('user_salt');
+  const token = sessionStorage.getItem('auth_token');
+  const isAdmin = sessionStorage.getItem('is_admin');
 
   if (expiry && Date.now() < parseInt(expiry, 10)) {
     const savedKey = await getSessionKey();
@@ -75,6 +79,8 @@ const checkSession = async () => {
         email: email || '',
         masterKey: savedKey,
         encryptedData: encData || '',
+        token: token || '',
+        isAdmin: isAdmin === 'true',
         salt: saltB64 ? b64ToBuf(saltB64) : null,
       };
       currentView.value = 'dashboard';

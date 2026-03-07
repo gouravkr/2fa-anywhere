@@ -3,6 +3,7 @@ package main
 type User struct {
 	ID           int    `json:"id"`
 	Email        string `json:"email"`
+	IsAdmin      bool   `json:"is_admin"`
 	PasswordHash string `json:"-"`
 	KdfSalt      string `json:"Kdf_salt"`
 }

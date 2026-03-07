@@ -30,6 +30,8 @@ test('App re-hydrates session if valid data exists in storage', async () => {
     sessionStorage.setItem('auth_expiry', String(Date.now() + 100_000));
     sessionStorage.setItem('user_id', '123');
     sessionStorage.setItem('enc_data', '');
+    sessionStorage.setItem('auth_token', 'jwt-token');
+    sessionStorage.setItem('is_admin', 'true');
 
     const wrapper = shallowMount(App);
     await flushPromises();
@@ -40,6 +42,8 @@ test('App re-hydrates session if valid data exists in storage', async () => {
         email: '',
         masterKey: { type: 'secret', extractable: false },
         encryptedData: '',
+        token: 'jwt-token',
+        isAdmin: true,
         salt: null,
     });
     expect(axiosGetMock).toHaveBeenCalled();
@@ -70,18 +74,26 @@ test('Persists auth session in sessionStorage when timeout is greater than zero'
         userId: '123',
         masterKey: { type: 'secret' },
         encryptedData: '',
+        token: 'jwt-token',
+        isAdmin: true,
     });
 
     expect(setItemSpy).toHaveBeenCalledWith('user_id', '123');
     expect(setItemSpy).toHaveBeenCalledWith('enc_data', '');
+    expect(setItemSpy).toHaveBeenCalledWith('auth_token', 'jwt-token');
+    expect(setItemSpy).toHaveBeenCalledWith('is_admin', 'true');
     expect(sessionStorage.getItem('user_id')).toBe('123');
     expect(sessionStorage.getItem('enc_data')).toBe('');
+    expect(sessionStorage.getItem('auth_token')).toBe('jwt-token');
+    expect(sessionStorage.getItem('is_admin')).toBe('true');
     expect(sessionStorage.getItem('auth_expiry')).not.toBeNull();
     expect(wrapper.vm.currentView).toBe('dashboard');
     expect(wrapper.vm.userSession).toEqual({
         userId: 123,
         masterKey: { type: 'secret' },
         encryptedData: '',
+        token: 'jwt-token',
+        isAdmin: true,
     });
     expect(axiosGetMock).toHaveBeenCalled();
 });
@@ -110,6 +122,8 @@ test('Uses memory session and avoids storage writes when timeout is zero', async
         userId: '123',
         masterKey: { type: 'secret' },
         encryptedData: '',
+        token: 'jwt-token',
+        isAdmin: true,
     });
 
     expect(setItemSpy).not.toHaveBeenCalled();
@@ -118,6 +132,8 @@ test('Uses memory session and avoids storage writes when timeout is zero', async
         userId: 123,
         masterKey: { type: 'secret' },
         encryptedData: '',
+        token: 'jwt-token',
+        isAdmin: true,
     });
     expect(axiosGetMock).toHaveBeenCalled();
 });

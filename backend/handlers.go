@@ -1,8 +1,8 @@
 package main
 
 import (
-	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -16,7 +16,7 @@ type SignupReq struct {
 }
 
 type SecurityUpdateRequest struct {
-	Email            string  `json:"email" binding:"required,email"`
+	Email            string  `json:"email"`
 	OldPasswordHash  string  `json:"old_password_hash" binding:"required"` // To verify identity
 	NewPasswordHash  string  `json:"new_password_hash" binding:"required"` // New auth hash
 	NewKdfSalt       string  `json:"new_kdf_salt" binding:"required"`      // New salt for new password
@@ -66,12 +66,15 @@ func LoginHandler(c *gin.Context) {
 		Email        string `json:"email"`
 		PasswordHash string `json:"password_hash"`
 	}
-	c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
-	fmt.Printf("Received %s: %s\n", req.Email, req.PasswordHash)
 	var userID int
 	var dbHash string
-	err := DB.QueryRow("SELECT id, password_hash FROM users WHERE email = ?", req.Email).Scan(&userID, &dbHash)
+	var isAdmin bool
+	err := DB.QueryRow("SELECT id, password_hash, is_admin FROM users WHERE email = ?", req.Email).Scan(&userID, &dbHash, &isAdmin)
 
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(dbHash), []byte(req.PasswordHash)) != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
@@ -82,19 +85,27 @@ func LoginHandler(c *gin.Context) {
 	var v Vault
 	DB.QueryRow("SELECT v.encrypted_key, v.encrypted_data, u.kdf_salt FROM vaults v join users u on v.user_id = u.id WHERE user_id = ?", userID).Scan(&v.EncryptedKey, &v.EncryptedData, &v.KdfSalt)
 
+	token, err := generateJWT(userID, isAdmin)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create token"})
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"message":        "Login successful",
 		"encrypted_key":  v.EncryptedKey,
 		"encrypted_data": v.EncryptedData,
 		"salt":           v.KdfSalt,
-		// In a real app, you'd generate a JWT here
-		"user_id": userID,
+		"token":          token,
+		"expires_in":     int(defaultJWTValidity / time.Second),
+		"is_admin":       isAdmin,
+		"user_id":        userID,
 	})
 }
 
 func UpdateVaultHandler(c *gin.Context) {
 	var req struct {
-		UserID        int    `json:"user_id" binding:"required"`
+		UserID        int    `json:"user_id"`
 		EncryptedData string `json:"encrypted_data" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -102,8 +113,14 @@ func UpdateVaultHandler(c *gin.Context) {
 		return
 	}
 
+	claims, ok := getAuthenticatedClaims(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+
 	result, err := DB.Exec("UPDATE vaults SET encrypted_data = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
-		req.EncryptedData, req.UserID)
+		req.EncryptedData, claims.UserID)
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to sync data"})
@@ -129,10 +146,15 @@ func UpdateSecurityHandler(c *gin.Context) {
 		return
 	}
 
+	claims, ok := getAuthenticatedClaims(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+
 	// 1. Verify Old Password
 	var dbHash string
-	var userID int
-	err := DB.QueryRow("SELECT id, password_hash FROM users WHERE email = ?", req.Email).Scan(&userID, &dbHash)
+	err := DB.QueryRow("SELECT password_hash FROM users WHERE id = ?", claims.UserID).Scan(&dbHash)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
 		return
@@ -154,7 +176,7 @@ func UpdateSecurityHandler(c *gin.Context) {
 	// 3. Update User (New Password Hash & New Salt)
 	newBcryptHash, _ := bcrypt.GenerateFromPassword([]byte(req.NewPasswordHash), bcrypt.DefaultCost)
 	_, err = tx.Exec("UPDATE users SET password_hash = ?, kdf_salt = ? WHERE id = ?",
-		string(newBcryptHash), req.NewKdfSalt, userID)
+		string(newBcryptHash), req.NewKdfSalt, claims.UserID)
 	if err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user"})
@@ -165,10 +187,10 @@ func UpdateSecurityHandler(c *gin.Context) {
 	// If NewEncryptedData is provided, update that too; otherwise, just the key.
 	if req.NewEncryptedData != nil {
 		_, err = tx.Exec("UPDATE vaults SET encrypted_key = ?, encrypted_data = ? WHERE user_id = ?",
-			req.NewEncryptedKey, *req.NewEncryptedData, userID)
+			req.NewEncryptedKey, *req.NewEncryptedData, claims.UserID)
 	} else {
 		_, err = tx.Exec("UPDATE vaults SET encrypted_key = ? WHERE user_id = ?",
-			req.NewEncryptedKey, userID)
+			req.NewEncryptedKey, claims.UserID)
 	}
 
 	if err != nil {

@@ -11,12 +11,14 @@ afterEach(() => {
 
 test('adds a single token and syncs the updated vault', async () => {
   vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8081/api/v1');
+  vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', '15');
 
   const decryptDataMock = vi
     .fn()
     .mockResolvedValue(new TextEncoder().encode(JSON.stringify([])));
   const encryptDataMock = vi.fn().mockResolvedValue('encrypted-blob');
   const axiosPostMock = vi.fn().mockResolvedValue({ data: { message: 'ok' } });
+  const sessionSetItemSpy = vi.spyOn(Storage.prototype, 'setItem');
 
   vi.doMock('../crypto/engine', () => ({
     decryptData: decryptDataMock,
@@ -39,6 +41,7 @@ test('adds a single token and syncs the updated vault', async () => {
         userId: 123,
         masterKey: { type: 'secret' },
         encryptedData: 'vault-blob',
+        token: 'jwt-token',
       },
       onLogout: vi.fn(),
     },
@@ -96,7 +99,13 @@ test('adds a single token and syncs the updated vault', async () => {
       user_id: 123,
       encrypted_data: 'encrypted-blob',
     },
+    {
+      headers: {
+        Authorization: 'Bearer jwt-token',
+      },
+    },
   );
+  expect(sessionSetItemSpy).toHaveBeenCalledWith('enc_data', 'encrypted-blob');
 
   expect(wrapper.vm.tokens).toEqual([expectedToken]);
   expect(wrapper.vm.showAddModal).toBe(false);
@@ -114,6 +123,7 @@ test('adds a single token and syncs the updated vault', async () => {
 
 test('imports bulk tokens and syncs the updated vault', async () => {
   vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8081/api/v1');
+  vi.stubEnv('VITE_SESSION_TIMEOUT_MINUTES', '0');
 
   const existingToken = {
     id: 'existing-1',
@@ -131,6 +141,7 @@ test('imports bulk tokens and syncs the updated vault', async () => {
     .mockResolvedValue(new TextEncoder().encode(JSON.stringify([existingToken])));
   const encryptDataMock = vi.fn().mockResolvedValue('encrypted-import-blob');
   const axiosPostMock = vi.fn().mockResolvedValue({ data: { message: 'ok' } });
+  const sessionSetItemSpy = vi.spyOn(Storage.prototype, 'setItem');
 
   vi.doMock('../crypto/engine', () => ({
     decryptData: decryptDataMock,
@@ -150,6 +161,7 @@ test('imports bulk tokens and syncs the updated vault', async () => {
         userId: 123,
         masterKey: { type: 'secret' },
         encryptedData: 'vault-blob',
+        token: 'jwt-token',
       },
       onLogout: vi.fn(),
     },
@@ -200,7 +212,13 @@ test('imports bulk tokens and syncs the updated vault', async () => {
       user_id: 123,
       encrypted_data: 'encrypted-import-blob',
     },
+    {
+      headers: {
+        Authorization: 'Bearer jwt-token',
+      },
+    },
   );
+  expect(sessionSetItemSpy).not.toHaveBeenCalledWith('enc_data', 'encrypted-import-blob');
   expect(wrapper.vm.tokens).toEqual(expectedTokens);
   expect(wrapper.vm.showImportModal).toBe(false);
 });

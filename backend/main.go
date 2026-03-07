@@ -22,10 +22,15 @@ func main() {
 		v1.POST("/signup", SignupHandler)
 		v1.GET("/salt", GetSaltHandler)
 		v1.POST("/login", LoginHandler)
-		v1.POST("/sync", UpdateVaultHandler)
-		v1.POST("/update-security", UpdateSecurityHandler)
 		v1.GET("/check-setup", CheckSetupHandler)
 		v1.POST("/admin-signup", RegisterHandler)
+	}
+
+	authenticated := v1.Group("/")
+	authenticated.Use(AuthMiddleware())
+	{
+		authenticated.POST("/sync", UpdateVaultHandler)
+		authenticated.POST("/update-security", UpdateSecurityHandler)
 	}
 
 	r.Run(":8081")

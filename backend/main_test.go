@@ -31,12 +31,14 @@ func setupTestDB() {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         email TEXT UNIQUE,
         password_hash TEXT,
+        is_admin BOOLEAN DEFAULT FALSE,
         kdf_salt TEXT
     );
     CREATE TABLE vaults (
         user_id INTEGER,
         encrypted_key TEXT,
-        encrypted_data TEXT
+        encrypted_data TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );`
 	DB.Exec(schema)
 }
@@ -47,6 +49,10 @@ func SetupRouter() *gin.Engine {
 	r := gin.Default()
 	r.POST("/login", LoginHandler)
 	r.POST("/signup", SignupHandler)
+	authenticated := r.Group("/")
+	authenticated.Use(AuthMiddleware())
+	authenticated.POST("/sync", UpdateVaultHandler)
+	authenticated.POST("/update-security", UpdateSecurityHandler)
 	return r
 }
 
@@ -81,6 +87,9 @@ func TestLoginHandler_Success(t *testing.T) {
 	var resp map[string]interface{}
 	json.Unmarshal(w.Body.Bytes(), &resp)
 	assert.Equal(t, "key_blob", resp["encrypted_key"])
+	assert.NotEmpty(t, resp["token"])
+	assert.Equal(t, false, resp["is_admin"])
+	assert.Equal(t, float64(3600), resp["expires_in"])
 }
 
 func TestFullUserLifecycle(t *testing.T) {
@@ -130,23 +139,37 @@ func TestFullUserLifecycle(t *testing.T) {
 	// Check if the server returned the SAME encrypted key we sent during signup
 	assert.Equal(t, testEncKey, resp["encrypted_key"], "The returned key must match the signed-up key")
 	assert.NotNil(t, resp["user_id"], "Response should include a user ID")
+	assert.NotEmpty(t, resp["token"], "Response should include a JWT")
+	assert.Equal(t, false, resp["is_admin"])
 
+}
+
+func TestGenerateJWT_Claims(t *testing.T) {
+	token, err := generateJWT(42, true)
+	assert.NoError(t, err)
+
+	claims, err := parseJWT(token)
+	assert.NoError(t, err)
+	assert.Equal(t, 42, claims.UserID)
+	assert.Equal(t, true, claims.IsAdmin)
+	assert.True(t, claims.Exp > claims.Iat)
+	assert.Equal(t, int64(3600), claims.Exp-claims.Iat)
 }
 
 func TestUpdateSecurity(t *testing.T) {
 	setupTestDB()
 	router := SetupRouter()
-	router.POST("/update-security", UpdateSecurityHandler)
 
 	// Seed: User with 'old_pass'
 	oldHash := "old_pbkdf2_hash"
 	bcryptOld, _ := bcrypt.GenerateFromPassword([]byte(oldHash), bcrypt.DefaultCost)
 	DB.Exec("INSERT INTO users (id, email, password_hash) VALUES (1, 'u@test.com', ?)", string(bcryptOld))
 	DB.Exec("INSERT INTO vaults (user_id, encrypted_key) VALUES (1, 'old_key_blob')")
+	token, _ := generateJWT(1, false)
 
 	// Request: Change to 'new_pass' and 'new_key_blob'
 	payload := SecurityUpdateRequest{
-		Email:           "u@test.com",
+		Email:           "attacker@test.com",
 		OldPasswordHash: oldHash,
 		NewPasswordHash: "new_pbkdf2_hash",
 		NewKdfSalt:      "new_salt",
@@ -156,6 +179,7 @@ func TestUpdateSecurity(t *testing.T) {
 	body, _ := json.Marshal(payload)
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("POST", "/update-security", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
 	router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -169,13 +193,13 @@ func TestUpdateSecurity(t *testing.T) {
 func TestUpdateSecurity_Rollback(t *testing.T) {
 	setupTestDB()
 	router := SetupRouter()
-	router.POST("/update-security", UpdateSecurityHandler)
 
 	// 1. Seed: User with 'initial_pass'
 	initialPass := "initial_pbkdf2_hash"
 	bcryptInitial, _ := bcrypt.GenerateFromPassword([]byte(initialPass), bcrypt.DefaultCost)
 	// We intentionally set ID to 1
 	DB.Exec("INSERT INTO users (id, email, password_hash) VALUES (1, 'rollback@test.com', ?)", string(bcryptInitial))
+	token, _ := generateJWT(1, false)
 
 	// 2. We do NOT create a vault entry for user 1, or we delete it.
 	// In our handler, the update query for vaults will execute,
@@ -199,6 +223,7 @@ func TestUpdateSecurity_Rollback(t *testing.T) {
 	body, _ := json.Marshal(payload)
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("POST", "/update-security", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
 	router.ServeHTTP(w, req)
 
 	// 4. Assertions
@@ -212,4 +237,55 @@ func TestUpdateSecurity_Rollback(t *testing.T) {
 	// It should still be the INITIAL password because the transaction rolled back
 	err = bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(initialPass))
 	assert.NoError(t, err, "The password should NOT have been updated due to rollback")
+}
+
+func TestUpdateVaultHandler_UsesTokenUserID(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "sync_pbkdf2_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash) VALUES (1, 'one@test.com', ?)", string(bcryptHash))
+	DB.Exec("INSERT INTO users (id, email, password_hash) VALUES (2, 'two@test.com', ?)", string(bcryptHash))
+	DB.Exec("INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (1, 'key1', 'data1')")
+	DB.Exec("INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (2, 'key2', 'data2')")
+
+	token, _ := generateJWT(1, false)
+	payload := map[string]interface{}{
+		"user_id":        2,
+		"encrypted_data": "updated-by-user-1",
+	}
+
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/sync", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var userOneData string
+	var userTwoData string
+	DB.QueryRow("SELECT encrypted_data FROM vaults WHERE user_id = 1").Scan(&userOneData)
+	DB.QueryRow("SELECT encrypted_data FROM vaults WHERE user_id = 2").Scan(&userTwoData)
+
+	assert.Equal(t, "updated-by-user-1", userOneData)
+	assert.Equal(t, "data2", userTwoData)
+}
+
+func TestUpdateVaultHandler_RequiresJWT(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	payload := map[string]interface{}{
+		"user_id":        1,
+		"encrypted_data": "unauthorized-write",
+	}
+
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/sync", bytes.NewBuffer(body))
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
