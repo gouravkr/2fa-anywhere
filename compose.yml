@@ -1,0 +1,16 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: go-2fa-app
+    ports:
+      - "8081:8081"
+    environment:
+      JWT_SECRET: replace-this-with-a-real-secret
+    volumes:
+      - app_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  app_data:
