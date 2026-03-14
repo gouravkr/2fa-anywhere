@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	defaultJWTSecret   = "change-me-in-production"
 	defaultJWTValidity = 60 * time.Minute
 )
 
@@ -61,10 +60,11 @@ func generateJWT(userID int, isAdmin bool) (string, error) {
 }
 
 func getJWTSecret() string {
-	if secret := os.Getenv("JWT_SECRET"); secret != "" {
-		return secret
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		panic("JWT_SECRET is not set")
 	}
-	return defaultJWTSecret
+	return secret
 }
 
 func parseJWT(token string) (tokenClaims, error) {

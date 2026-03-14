@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -14,6 +16,7 @@ type SignupReq struct {
 	PasswordHash string `json:"password_hash" binding:"required"` // Hashed by frontend
 	KdfSalt      string `json:"kdf_salt" binding:"required"`
 	EncryptedKey string `json:"encrypted_key" binding:"required"`
+	SetupKey     string `json:"setup_key"`
 }
 
 type SecurityUpdateRequest struct {
@@ -31,7 +34,28 @@ type UserListItem struct {
 	IsAdmin bool   `json:"is_admin"`
 }
 
+const maxSyncRequestBytes int64 = 50 * 1024 * 1024
+
+func adminExists() (bool, error) {
+	var count int
+	err := DB.QueryRow("SELECT COUNT(*) FROM users WHERE is_admin = true").Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func SignupHandler(c *gin.Context) {
+	hasAdmin, err := adminExists()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+	if !hasAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Signup is disabled until an admin account is created."})
+		return
+	}
+
 	var req SignupReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -111,11 +135,17 @@ func LoginHandler(c *gin.Context) {
 }
 
 func UpdateVaultHandler(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSyncRequestBytes)
+
 	var req struct {
 		UserID        int    `json:"user_id"`
 		EncryptedData string `json:"encrypted_data" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
+		if strings.Contains(err.Error(), "http: request body too large") {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Sync payload exceeds 50 MB limit"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -362,34 +392,66 @@ func requireAdminClaims(c *gin.Context) (tokenClaims, int, error) {
 
 // check if any user exists in the system
 func CheckSetupHandler(c *gin.Context) {
-	var count int
-	err := DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	hasAdmin, err := adminExists()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 		return
 	}
-	// If count is 0, setup is required
-	c.JSON(http.StatusOK, gin.H{"setup_required": count == 0})
+	c.JSON(http.StatusOK, gin.H{"setup_required": !hasAdmin})
 }
 
 func RegisterHandler(c *gin.Context) {
-	// 1. Check if a user already exists
-	var count int
-	DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
-	if count > 0 {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Registration is disabled. Admin already exists."})
-		return
-	}
 	var req SignupReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
+	expectedSetupKey := strings.TrimSpace(os.Getenv("INITIAL_SETUP_KEY"))
+	if expectedSetupKey == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Initial setup key is not configured"})
+		return
+	}
+	if strings.TrimSpace(req.SetupKey) != expectedSetupKey {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Invalid initial setup key"})
+		return
+	}
+
+	conn, err := DB.Conn(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(c.Request.Context(), "BEGIN IMMEDIATE"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to lock setup transaction"})
+		return
+	}
+
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		_, _ = conn.ExecContext(c.Request.Context(), "ROLLBACK")
+	}()
+
+	// Re-check setup state under the write lock so only one request can win.
+	var count int
+	if err := conn.QueryRowContext(c.Request.Context(), "SELECT COUNT(*) FROM users WHERE is_admin = true").Scan(&count); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+	if count > 0 {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Registration is disabled. Admin already exists."})
+		return
+	}
+
 	serverHash, _ := bcrypt.GenerateFromPassword([]byte(req.PasswordHash), bcrypt.DefaultCost)
 
 	// Insert User
-	res, err := DB.Exec("INSERT INTO users (email, password_hash, kdf_salt, is_admin) VALUES (?, ?, ?, true)",
+	res, err := conn.ExecContext(c.Request.Context(), "INSERT INTO users (email, password_hash, kdf_salt, is_admin) VALUES (?, ?, ?, true)",
 		req.Email, string(serverHash), req.KdfSalt)
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "User already exists"})
@@ -399,8 +461,18 @@ func RegisterHandler(c *gin.Context) {
 	userID, _ := res.LastInsertId()
 
 	// Create empty Vault with the Encrypted Master Key
-	_, err = DB.Exec("INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (?, ?, ?)",
+	_, err = conn.ExecContext(c.Request.Context(), "INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (?, ?, ?)",
 		userID, req.EncryptedKey, "")
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create admin vault"})
+		return
+	}
+
+	if _, err := conn.ExecContext(c.Request.Context(), "COMMIT"); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to finalize admin setup"})
+		return
+	}
+	committed = true
 
 	c.JSON(http.StatusCreated, gin.H{"message": "Account created"})
 }

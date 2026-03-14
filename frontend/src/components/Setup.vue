@@ -12,6 +12,7 @@ import {
 
 const email = ref('');
 const password = ref('');
+const setupKey = ref('');
 const message = ref('');
 const isDarkMode = ref(true);
 const API_URL = import.meta.env.VITE_API_BASE_URL;
@@ -61,6 +62,7 @@ const handleSignup = async () => {
       kdf_salt: bufToB64(salt),
       encrypted_key: encryptedKeyB64,
       encrypted_data: initialData,
+      setup_key: setupKey.value,
     });
 
     message.value = 'Account created successfully!';
@@ -104,6 +106,15 @@ const handleSignup = async () => {
           <div>
             <label>Password</label>
             <input v-model="password" type="password" required placeholder="Choose a strong password" />
+          </div>
+          <div>
+            <label>Setup Key</label>
+            <input
+              v-model="setupKey"
+              type="password"
+              required
+              placeholder="Enter the initial setup key"
+            />
           </div>
           <p v-if="message" class="notice" :class="{ ok: message.includes('success') }">{{ message }}</p>
           <div class="setup-message">

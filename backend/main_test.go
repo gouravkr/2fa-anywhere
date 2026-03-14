@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func setTestJWTSecret(t *testing.T) {
+	t.Helper()
+	t.Setenv("JWT_SECRET", "test-jwt-secret")
+}
 
 func setupTestDB() {
 	// Open a fresh in-memory database
@@ -49,6 +55,8 @@ func SetupRouter() *gin.Engine {
 	r := gin.Default()
 	r.POST("/login", LoginHandler)
 	r.POST("/signup", SignupHandler)
+	r.POST("/admin-signup", RegisterHandler)
+	r.GET("/check-setup", CheckSetupHandler)
 	authenticated := r.Group("/")
 	authenticated.Use(AuthMiddleware())
 	authenticated.POST("/users/demote", DemoteUserHandler)
@@ -60,6 +68,7 @@ func SetupRouter() *gin.Engine {
 }
 
 func TestLoginHandler_Success(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB() // Initialize the DB first
 	router := SetupRouter()
 
@@ -95,11 +104,82 @@ func TestLoginHandler_Success(t *testing.T) {
 	assert.Equal(t, float64(3600), resp["expires_in"])
 }
 
-func TestFullUserLifecycle(t *testing.T) {
-	setupTestDB() // Fresh in-memory DB
+func TestRegisterHandler_RequiresSetupKey(t *testing.T) {
+	setTestJWTSecret(t)
+	setupTestDB()
+	t.Setenv("INITIAL_SETUP_KEY", "expected-setup-key")
 	router := SetupRouter()
 
-	// --- STEP 1: SIGNUP ---
+	payload := map[string]string{
+		"email":          "admin@example.com",
+		"password_hash":  "pbkdf2_client_hash",
+		"kdf_salt":       "random_salt_b64",
+		"encrypted_key":  "encrypted_master_key_blob",
+		"encrypted_data": "[]",
+		"setup_key":      "wrong-key",
+	}
+
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/admin-signup", bytes.NewBuffer(body))
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	var count int
+	DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	assert.Equal(t, 0, count)
+}
+
+func TestSignupHandler_RequiresAdminBootstrap(t *testing.T) {
+	setTestJWTSecret(t)
+	setupTestDB()
+	router := SetupRouter()
+
+	payload := map[string]string{
+		"email":          "user@example.com",
+		"password_hash":  "pbkdf2_client_hash",
+		"kdf_salt":       "random_salt_b64",
+		"encrypted_key":  "encrypted_master_key_blob",
+		"encrypted_data": "[]",
+	}
+
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/signup", bytes.NewBuffer(body))
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	var count int
+	DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	assert.Equal(t, 0, count)
+}
+
+func TestFullUserLifecycle(t *testing.T) {
+	setTestJWTSecret(t)
+	setupTestDB() // Fresh in-memory DB
+	t.Setenv("INITIAL_SETUP_KEY", "expected-setup-key")
+	router := SetupRouter()
+
+	// --- STEP 1: CREATE ADMIN ---
+	adminPayload := map[string]string{
+		"email":          "admin@example.com",
+		"password_hash":  "admin_pbkdf2_hash",
+		"kdf_salt":       "admin_salt_b64",
+		"encrypted_key":  "admin_encrypted_master_key_blob",
+		"encrypted_data": "[]",
+		"setup_key":      "expected-setup-key",
+	}
+
+	adminBody, _ := json.Marshal(adminPayload)
+	adminW := httptest.NewRecorder()
+	adminReq, _ := http.NewRequest("POST", "/admin-signup", bytes.NewBuffer(adminBody))
+	router.ServeHTTP(adminW, adminReq)
+
+	assert.Equal(t, http.StatusCreated, adminW.Code, "Admin signup should return 201 Created")
+
+	// --- STEP 2: SIGNUP ---
 	testEmail := "lifecycle@example.com"
 	testAuthHash := "pbkdf2_client_hash_123" // In real life, this comes from engine.js
 	testSalt := "random_salt_b64"
@@ -120,7 +200,7 @@ func TestFullUserLifecycle(t *testing.T) {
 
 	assert.Equal(t, http.StatusCreated, w.Code, "Signup should return 201 Created")
 
-	// --- STEP 2: LOGIN ---
+	// --- STEP 3: LOGIN ---
 	// We use the same Email and AuthHash as above
 	loginPayload := map[string]string{
 		"email":         testEmail,
@@ -135,7 +215,7 @@ func TestFullUserLifecycle(t *testing.T) {
 	// Assert Login Success
 	assert.Equal(t, http.StatusOK, wLogin.Code, "Login should succeed for the signed-up user")
 
-	// --- STEP 3: DATA INTEGRITY ---
+	// --- STEP 4: DATA INTEGRITY ---
 	var resp map[string]interface{}
 	json.Unmarshal(wLogin.Body.Bytes(), &resp)
 
@@ -147,7 +227,36 @@ func TestFullUserLifecycle(t *testing.T) {
 
 }
 
+func TestCheckSetupHandler_TracksAdminExistence(t *testing.T) {
+	setTestJWTSecret(t)
+	setupTestDB()
+	router := SetupRouter()
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/check-setup", nil)
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var resp map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	assert.Equal(t, true, resp["setup_required"])
+
+	authHash := "admin_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (email, password_hash, is_admin) VALUES (?, ?, true)", "admin@example.com", string(bcryptHash))
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/check-setup", nil)
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	resp = map[string]interface{}{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	assert.Equal(t, false, resp["setup_required"])
+}
+
 func TestGenerateJWT_Claims(t *testing.T) {
+	setTestJWTSecret(t)
 	token, err := generateJWT(42, true)
 	assert.NoError(t, err)
 
@@ -160,6 +269,7 @@ func TestGenerateJWT_Claims(t *testing.T) {
 }
 
 func TestUpdateSecurity(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -194,6 +304,7 @@ func TestUpdateSecurity(t *testing.T) {
 }
 
 func TestUpdateSecurity_Rollback(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -243,6 +354,7 @@ func TestUpdateSecurity_Rollback(t *testing.T) {
 }
 
 func TestUpdateVaultHandler_UsesTokenUserID(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -277,6 +389,7 @@ func TestUpdateVaultHandler_UsesTokenUserID(t *testing.T) {
 }
 
 func TestUpdateVaultHandler_RequiresJWT(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -293,7 +406,33 @@ func TestUpdateVaultHandler_RequiresJWT(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
+func TestUpdateVaultHandler_RejectsOversizedPayload(t *testing.T) {
+	setupTestDB()
+	t.Setenv("JWT_SECRET", "test-jwt-secret")
+	router := SetupRouter()
+
+	authHash := "sync_pbkdf2_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash) VALUES (1, 'one@test.com', ?)", string(bcryptHash))
+	DB.Exec("INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (1, 'key1', 'data1')")
+
+	token, _ := generateJWT(1, false)
+	payload := map[string]interface{}{
+		"user_id":        1,
+		"encrypted_data": strings.Repeat("A", int(maxSyncRequestBytes)),
+	}
+
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/sync", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+}
+
 func TestListUsersHandler_AdminOnly(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -322,6 +461,7 @@ func TestListUsersHandler_AdminOnly(t *testing.T) {
 }
 
 func TestListUsersHandler_RejectsNonAdmin(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -340,6 +480,7 @@ func TestListUsersHandler_RejectsNonAdmin(t *testing.T) {
 }
 
 func TestElevateUserHandler_AdminOnly(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -365,6 +506,7 @@ func TestElevateUserHandler_AdminOnly(t *testing.T) {
 }
 
 func TestElevateUserHandler_RejectsNonAdmin(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -390,6 +532,7 @@ func TestElevateUserHandler_RejectsNonAdmin(t *testing.T) {
 }
 
 func TestDemoteUserHandler_AdminOnly(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -415,6 +558,7 @@ func TestDemoteUserHandler_AdminOnly(t *testing.T) {
 }
 
 func TestDemoteUserHandler_RejectsNonAdminTarget(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -435,6 +579,7 @@ func TestDemoteUserHandler_RejectsNonAdminTarget(t *testing.T) {
 }
 
 func TestDemoteUserHandler_RejectsSelfDemotion(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
@@ -454,6 +599,7 @@ func TestDemoteUserHandler_RejectsSelfDemotion(t *testing.T) {
 }
 
 func TestDemoteUserHandler_ProtectsSuperAdmin(t *testing.T) {
+	setTestJWTSecret(t)
 	setupTestDB()
 	router := SetupRouter()
 
