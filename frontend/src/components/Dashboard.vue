@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
-import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, LockKeyhole, Import } from 'lucide-vue-next';
+import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, LockKeyhole, Import, Download, Users } from 'lucide-vue-next';
 import * as OTPAuth from 'otpauth';
 import { encryptData, decryptData } from '../crypto/engine';
 import axios from 'axios';
@@ -8,6 +8,7 @@ import SecuritySettings from './SecuritySettings.vue';
 import AppSettingsPanel from './AppSettingsPanel.vue';
 import AddTokenModal from './AddTokenModal.vue';
 import BulkImport from './BulkImport.vue';
+import AdminSettings from './AdminSettings.vue';
 
 const props = defineProps(['session', 'onLogout']);
 
@@ -38,6 +39,9 @@ let timerIntervalId;
 
 const showSecurityModal = ref(false);
 const showImportModal = ref(false);
+const showExportModal = ref(false);
+const showAdminSettingsModal = ref(false);
+const exportCopied = ref(false);
 
 const closeSecurityModal = () => {
   showSecurityModal.value = false;
@@ -214,6 +218,34 @@ const toTokenPayload = (token) => ({
         .filter(Boolean),
 });
 
+const exportUrisText = computed(() =>
+  tokens.value
+    .map((token) => {
+      const sitename = (token?.sitename || '').trim();
+      const username = (token?.username || '').trim();
+      const secret = (token?.secret || '').trim();
+      if (!sitename || !secret) return '';
+
+      const label = username ? `${sitename}:${username}` : sitename;
+      const query = new URLSearchParams({
+        secret,
+        issuer: sitename,
+      });
+      return `otpauth://totp/${encodeURIComponent(label)}?${query.toString()}`;
+    })
+    .filter(Boolean)
+    .join('\n'),
+);
+
+const copyExportUris = async () => {
+  if (!exportUrisText.value) return;
+  await navigator.clipboard.writeText(exportUrisText.value);
+  exportCopied.value = true;
+  setTimeout(() => {
+    exportCopied.value = false;
+  }, 2000);
+};
+
 const onKeyDown = (e) => {
   if (e.key !== 'Escape') return;
 
@@ -227,6 +259,14 @@ const onKeyDown = (e) => {
   }
   if (showSettingsModal.value) {
     showSettingsModal.value = false;
+    return;
+  }
+  if (showAdminSettingsModal.value) {
+    showAdminSettingsModal.value = false;
+    return;
+  }
+  if (showExportModal.value) {
+    showExportModal.value = false;
     return;
   }
   if (showAddModal.value) {
@@ -662,6 +702,14 @@ onBeforeUnmount(() => {
         <button @click="showSettingsModal = true" class="icon-btn" title="Settings">
           <Settings />
         </button>
+        <button
+          v-if="session?.isAdmin"
+          @click="showAdminSettingsModal = true"
+          class="icon-btn"
+          title="Admin Settings"
+        >
+          <Users />
+        </button>
         <button @click="showSecurityModal=true" class="icon-btn" title="Security Settings">
           <ShieldCheck />
         </button>
@@ -687,7 +735,16 @@ onBeforeUnmount(() => {
         </button>
         <button @click="showImportModal=true" class="import-btn">
           <Import class="icon-xs" aria-hidden="true" />
-          
+          <span>Import</span>
+        </button>
+        <button
+          @click="showExportModal = true"
+          class="import-btn export-btn"
+          :disabled="tokens.length === 0"
+          title="Export tokens as OTPAuth URIs"
+        >
+          <Download class="icon-xs" aria-hidden="true" />
+          <span>Export</span>
         </button>
       </div>
       <div class="quick-filters" v-if="topFirstLetters.length || topFirstTwoLetters.length">
@@ -870,6 +927,24 @@ onBeforeUnmount(() => {
     </transition>
 
     <transition name="modal-fade">
+      <div v-if="showAdminSettingsModal" class="modal-wrap">
+        <div class="modal-backdrop" @click="showAdminSettingsModal = false" />
+        <section class="modal-card wide-modal">
+          <div class="modal-head">
+            <h2>Admin Settings</h2>
+            <button @click="showAdminSettingsModal = false" class="icon-btn">
+              <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
+            </button>
+          </div>
+          <AdminSettings
+            :session="session"
+            @close="showAdminSettingsModal = false"
+          />
+        </section>
+      </div>
+    </transition>
+
+    <transition name="modal-fade">
       <div v-if="showImportModal" class="modal-wrap">
         <div class="modal-backdrop" @click="showImportModal = false" />
         <section class="modal-card wide-modal">
@@ -884,6 +959,44 @@ onBeforeUnmount(() => {
             :existing-tokens="tokens"
             @import="importTokens"
           />
+        </section>
+      </div>
+    </transition>
+
+    <transition name="modal-fade">
+      <div v-if="showExportModal" class="modal-wrap">
+        <div class="modal-backdrop" @click="showExportModal = false" />
+        <section class="modal-card wide-modal">
+          <div class="modal-head">
+            <h2>Export tokens</h2>
+            <button @click="showExportModal = false" class="icon-btn">
+              <X class="icon-sm" stroke="currentColor" aria-hidden="true" />
+            </button>
+          </div>
+          <div class="export-shell">
+            <p class="export-copy">
+              Copy these OTPAuth URIs and store them somewhere secure for backup.
+            </p>
+            <textarea
+              readonly
+              class="export-textarea"
+              :value="exportUrisText"
+              rows="14"
+            />
+            <div class="export-actions">
+              <button class="secondary-btn" type="button" @click="showExportModal = false">
+                Close
+              </button>
+              <button
+                class="primary-btn"
+                type="button"
+                :disabled="!exportUrisText"
+                @click="copyExportUris"
+              >
+                {{ exportCopied ? 'Copied' : 'Copy URIs' }}
+              </button>
+            </div>
+          </div>
         </section>
       </div>
     </transition>
@@ -1124,6 +1237,7 @@ onBeforeUnmount(() => {
   padding: 0 18px;
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -1132,6 +1246,16 @@ onBeforeUnmount(() => {
 }
 
 .import-btn:hover { background: #6366f1; }
+
+.import-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.export-btn {
+  border-radius: 12px;
+  margin-left: 10px;
+}
 
 .main-content {
   flex: 1;
@@ -1866,5 +1990,37 @@ onBeforeUnmount(() => {
 .modal-fade-leave-from {
   opacity: 1;
   transform: translateY(0);
+}
+
+.export-shell {
+  padding: 24px;
+  display: grid;
+  gap: 16px;
+}
+
+.export-copy {
+  margin: 0;
+  color: #64748b;
+  font-size: 14px;
+}
+
+.export-textarea {
+  width: 100%;
+  min-height: 320px;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #f8fafc;
+  color: #0f172a;
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
+.export-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 </style>

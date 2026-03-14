@@ -51,6 +51,7 @@ test('adds a single token and syncs the updated vault', async () => {
         AppSettingsPanel: true,
         SecuritySettings: true,
         BulkImport: true,
+        AdminSettings: true,
       },
     },
   });
@@ -171,6 +172,7 @@ test('imports bulk tokens and syncs the updated vault', async () => {
         AppSettingsPanel: true,
         SecuritySettings: true,
         BulkImport: true,
+        AdminSettings: true,
       },
     },
   });
