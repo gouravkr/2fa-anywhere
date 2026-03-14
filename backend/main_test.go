@@ -51,6 +51,9 @@ func SetupRouter() *gin.Engine {
 	r.POST("/signup", SignupHandler)
 	authenticated := r.Group("/")
 	authenticated.Use(AuthMiddleware())
+	authenticated.POST("/users/demote", DemoteUserHandler)
+	authenticated.POST("/users/elevate", ElevateUserHandler)
+	authenticated.GET("/users", ListUsersHandler)
 	authenticated.POST("/sync", UpdateVaultHandler)
 	authenticated.POST("/update-security", UpdateSecurityHandler)
 	return r
@@ -288,4 +291,189 @@ func TestUpdateVaultHandler_RequiresJWT(t *testing.T) {
 	router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestListUsersHandler_AdminOnly(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "admin_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (1, 'admin@test.com', ?, true)", string(bcryptHash))
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (2, 'user@test.com', ?, false)", string(bcryptHash))
+
+	token, _ := generateJWT(1, true)
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/users", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var resp struct {
+		Users []UserListItem `json:"users"`
+	}
+	err := json.Unmarshal(w.Body.Bytes(), &resp)
+	assert.NoError(t, err)
+	assert.Len(t, resp.Users, 2)
+	assert.Equal(t, UserListItem{ID: 1, Email: "admin@test.com", IsAdmin: true}, resp.Users[0])
+	assert.Equal(t, UserListItem{ID: 2, Email: "user@test.com", IsAdmin: false}, resp.Users[1])
+}
+
+func TestListUsersHandler_RejectsNonAdmin(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "user_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (1, 'user@test.com', ?, false)", string(bcryptHash))
+
+	token, _ := generateJWT(1, false)
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/users", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestElevateUserHandler_AdminOnly(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "admin_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (1, 'admin@test.com', ?, true)", string(bcryptHash))
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (2, 'user@test.com', ?, false)", string(bcryptHash))
+
+	token, _ := generateJWT(1, true)
+	body, _ := json.Marshal(map[string]int{"user_id": 2})
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/users/elevate", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var isAdmin bool
+	err := DB.QueryRow("SELECT is_admin FROM users WHERE id = 2").Scan(&isAdmin)
+	assert.NoError(t, err)
+	assert.Equal(t, true, isAdmin)
+}
+
+func TestElevateUserHandler_RejectsNonAdmin(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "user_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (1, 'user@test.com', ?, false)", string(bcryptHash))
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (2, 'target@test.com', ?, false)", string(bcryptHash))
+
+	token, _ := generateJWT(1, false)
+	body, _ := json.Marshal(map[string]int{"user_id": 2})
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/users/elevate", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	var isAdmin bool
+	err := DB.QueryRow("SELECT is_admin FROM users WHERE id = 2").Scan(&isAdmin)
+	assert.NoError(t, err)
+	assert.Equal(t, false, isAdmin)
+}
+
+func TestDemoteUserHandler_AdminOnly(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "admin_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (1, 'super@test.com', ?, true)", string(bcryptHash))
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (2, 'admin@test.com', ?, true)", string(bcryptHash))
+
+	token, _ := generateJWT(1, true)
+	body, _ := json.Marshal(map[string]int{"user_id": 2})
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/users/demote", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var isAdmin bool
+	err := DB.QueryRow("SELECT is_admin FROM users WHERE id = 2").Scan(&isAdmin)
+	assert.NoError(t, err)
+	assert.Equal(t, false, isAdmin)
+}
+
+func TestDemoteUserHandler_RejectsNonAdminTarget(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "admin_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (1, 'admin@test.com', ?, true)", string(bcryptHash))
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (2, 'user@test.com', ?, false)", string(bcryptHash))
+
+	token, _ := generateJWT(1, true)
+	body, _ := json.Marshal(map[string]int{"user_id": 2})
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/users/demote", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestDemoteUserHandler_RejectsSelfDemotion(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "admin_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (2, 'admin@test.com', ?, true)", string(bcryptHash))
+
+	token, _ := generateJWT(2, true)
+	body, _ := json.Marshal(map[string]int{"user_id": 2})
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/users/demote", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestDemoteUserHandler_ProtectsSuperAdmin(t *testing.T) {
+	setupTestDB()
+	router := SetupRouter()
+
+	authHash := "admin_hash"
+	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(authHash), bcrypt.DefaultCost)
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (1, 'super@test.com', ?, true)", string(bcryptHash))
+	DB.Exec("INSERT INTO users (id, email, password_hash, is_admin) VALUES (2, 'admin@test.com', ?, true)", string(bcryptHash))
+
+	token, _ := generateJWT(2, true)
+	body, _ := json.Marshal(map[string]int{"user_id": 1})
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/users/demote", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	var isAdmin bool
+	err := DB.QueryRow("SELECT is_admin FROM users WHERE id = 1").Scan(&isAdmin)
+	assert.NoError(t, err)
+	assert.Equal(t, true, isAdmin)
 }

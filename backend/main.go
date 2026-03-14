@@ -29,6 +29,9 @@ func main() {
 	authenticated := v1.Group("/")
 	authenticated.Use(AuthMiddleware())
 	{
+		authenticated.POST("/users/demote", DemoteUserHandler)
+		authenticated.POST("/users/elevate", ElevateUserHandler)
+		authenticated.GET("/users", ListUsersHandler)
 		authenticated.POST("/sync", UpdateVaultHandler)
 		authenticated.POST("/update-security", UpdateSecurityHandler)
 	}

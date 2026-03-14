@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -22,6 +23,12 @@ type SecurityUpdateRequest struct {
 	NewKdfSalt       string  `json:"new_kdf_salt" binding:"required"`      // New salt for new password
 	NewEncryptedKey  string  `json:"new_encrypted_key" binding:"required"` // Re-wrapped master key
 	NewEncryptedData *string `json:"new_encrypted_data"`                   // Optional: only if rotated
+}
+
+type UserListItem struct {
+	ID      int    `json:"id"`
+	Email   string `json:"email"`
+	IsAdmin bool   `json:"is_admin"`
 }
 
 func SignupHandler(c *gin.Context) {
@@ -206,6 +213,151 @@ func UpdateSecurityHandler(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Security settings updated successfully"})
+}
+
+func ListUsersHandler(c *gin.Context) {
+	_, status, err := requireAdminClaims(c)
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	rows, err := DB.Query("SELECT id, email, is_admin FROM users ORDER BY id ASC")
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch users"})
+		return
+	}
+	defer rows.Close()
+
+	users := make([]UserListItem, 0)
+	for rows.Next() {
+		var user UserListItem
+		if err := rows.Scan(&user.ID, &user.Email, &user.IsAdmin); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read users"})
+			return
+		}
+		users = append(users, user)
+	}
+
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to iterate users"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"users": users})
+}
+
+func ElevateUserHandler(c *gin.Context) {
+	_, status, err := requireAdminClaims(c)
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	var req struct {
+		UserID int `json:"user_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.UserID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return
+	}
+
+	result, err := DB.Exec("UPDATE users SET is_admin = true WHERE id = ?", req.UserID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to elevate user"})
+		return
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify elevate result"})
+		return
+	}
+	if rowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "User elevated successfully"})
+}
+
+func DemoteUserHandler(c *gin.Context) {
+	claims, status, err := requireAdminClaims(c)
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	var req struct {
+		UserID int `json:"user_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.UserID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return
+	}
+	if req.UserID == claims.UserID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Admins cannot demote themselves"})
+		return
+	}
+	if req.UserID == 1 && claims.UserID != 1 {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Super admin cannot be demoted by other admins"})
+		return
+	}
+
+	var targetIsAdmin bool
+	err = DB.QueryRow("SELECT is_admin FROM users WHERE id = ?", req.UserID).Scan(&targetIsAdmin)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+	if !targetIsAdmin {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Only admin users can be demoted"})
+		return
+	}
+
+	result, err := DB.Exec("UPDATE users SET is_admin = false WHERE id = ?", req.UserID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to demote user"})
+		return
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify demote result"})
+		return
+	}
+	if rowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "User demoted successfully"})
+}
+
+func requireAdminClaims(c *gin.Context) (tokenClaims, int, error) {
+	claims, ok := getAuthenticatedClaims(c)
+	if !ok {
+		return tokenClaims{}, http.StatusUnauthorized, errors.New("Unauthorized")
+	}
+
+	var isAdmin bool
+	err := DB.QueryRow("SELECT is_admin FROM users WHERE id = ?", claims.UserID).Scan(&isAdmin)
+	if err != nil {
+		return tokenClaims{}, http.StatusUnauthorized, errors.New("User not found")
+	}
+	if !isAdmin {
+		return tokenClaims{}, http.StatusForbidden, errors.New("Admin access required")
+	}
+
+	return claims, http.StatusOK, nil
 }
 
 // check if any user exists in the system
