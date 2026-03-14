@@ -3,11 +3,14 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a strong secret before building}
     image: go-2fa-app
     ports:
       - "8081:8081"
     environment:
-      JWT_SECRET: replace-this-with-a-real-secret
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a strong secret before starting}
+      INITIAL_SETUP_KEY: replace-this-with-a-strong-setup-key
     volumes:
       - app_data:/app/data
     restart: unless-stopped

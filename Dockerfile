@@ -35,8 +35,14 @@ WORKDIR /app
 COPY --from=backend-build /app/server /app/server
 COPY --from=frontend-build /app/frontend/dist /app/frontend-dist
 
+ARG JWT_SECRET
+RUN test -n "$JWT_SECRET" \
+    && [ "$JWT_SECRET" != "change-me-in-production" ] \
+    && [ "$JWT_SECRET" != "replace-this-with-a-real-secret" ] \
+    || (echo "JWT_SECRET build arg must be set to a non-placeholder value" >&2; exit 1)
+
 ENV FRONTEND_DIST_DIR=/app/frontend-dist
-ENV JWT_SECRET=change-me-in-production
+ENV JWT_SECRET=${JWT_SECRET}
 
 RUN mkdir -p /app/data
 

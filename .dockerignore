@@ -1,0 +1,30 @@
+.git
+.gitignore
+
+# Frontend local artifacts
+frontend/node_modules
+frontend/dist
+frontend/.vite
+frontend/coverage
+
+# Backend local artifacts
+backend/data
+backend/*.db
+backend/*.sqlite
+backend/*.sqlite3
+backend/server
+
+# Root/local artifacts
+data
+dist
+node_modules
+coverage
+.DS_Store
+*.log
+
+# Editor / IDE
+.idea
+.vscode
+
+# Extension workspace notes or experiments not needed in image
+extension
