@@ -5,12 +5,15 @@ services:
       dockerfile: Dockerfile
       args:
         JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a strong secret before building}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+        VITE_SESSION_TIMEOUT_MINUTES: ${VITE_SESSION_TIMEOUT_MINUTES:-0}
+        VITE_MAX_ICON_KB: ${VITE_MAX_ICON_KB:-25}
     image: go-2fa-app
     ports:
       - "8081:8081"
     environment:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a strong secret before starting}
-      INITIAL_SETUP_KEY: replace-this-with-a-strong-setup-key
+      INITIAL_SETUP_KEY: ${INITIAL_SETUP_KEY:?INITIAL_SETUP_KEY must be set before starting}
     volumes:
       - app_data:/app/data
     restart: unless-stopped
