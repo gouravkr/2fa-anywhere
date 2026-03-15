@@ -1,12 +1,42 @@
 <template>
-  <div class="admin-settings">
+  <div class="admin-settings" :class="{ dark: effectiveDarkMode }">
     <div class="admin-body">
       <p class="admin-copy">
-        Review users and prepare admin elevation actions. Only current admins can access this view.
+        Review users, manage signup access, and prepare admin elevation actions. Only current admins can access this view.
       </p>
 
+      <section class="settings-card">
+        <div class="settings-header">
+          <div>
+            <h3 class="settings-title">Public Signup</h3>
+            <p class="settings-description">
+              Control whether non-admin users can create accounts after initial setup.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            class="toggle-switch"
+            :class="{ enabled: signupEnabled, disabled: settingsBusy }"
+            :disabled="settingsBusy"
+            :aria-pressed="signupEnabled"
+            @click="toggleSignupEnabled"
+          >
+            <span class="toggle-thumb" />
+          </button>
+        </div>
+
+        <p class="settings-state">
+          {{ signupEnabled ? 'Signup is enabled' : 'Signup is disabled' }}
+        </p>
+        <p v-if="signupUpdatedOn" class="settings-meta">
+          Last updated on {{ formatAuditDate(signupUpdatedOn) }}
+          <span v-if="signupUpdatedBy">by user #{{ signupUpdatedBy }}</span>
+        </p>
+      </section>
+
       <p v-if="errorMessage" class="status-message error">{{ errorMessage }}</p>
-      <p v-else-if="loading" class="status-message">Loading users...</p>
+      <p v-else-if="loading" class="status-message">Loading admin settings...</p>
 
       <div v-else class="users-table-wrap">
         <table class="users-table">
@@ -64,7 +94,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import axios from 'axios';
 
 const props = defineProps({
@@ -81,6 +111,14 @@ const users = ref([]);
 const loading = ref(true);
 const errorMessage = ref('');
 const loadingUserId = ref(null);
+const settingsBusy = ref(false);
+const signupEnabled = ref(false);
+const signupUpdatedBy = ref(null);
+const signupUpdatedOn = ref('');
+const effectiveDarkMode = computed(
+  () =>
+    (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')),
+);
 
 const getAuthHeaders = () => {
   const token = String(props.session?.token || '').trim();
@@ -93,17 +131,27 @@ const getAuthHeaders = () => {
   };
 };
 
-const loadUsers = async () => {
+const applySignupSetting = (payload) => {
+  signupEnabled.value = Boolean(payload?.signup_enabled);
+  signupUpdatedBy.value = payload?.signup_setting?.updated_by ?? null;
+  signupUpdatedOn.value = payload?.signup_setting?.updated_on || '';
+};
+
+const loadAdminData = async () => {
   loading.value = true;
   errorMessage.value = '';
 
   try {
-    const response = await axios.get(`${API_URL}/users`, {
-      headers: getAuthHeaders(),
-    });
-    users.value = Array.isArray(response.data?.users) ? response.data.users : [];
+    const headers = getAuthHeaders();
+    const [usersResponse, settingsResponse] = await Promise.all([
+      axios.get(`${API_URL}/users`, { headers }),
+      axios.get(`${API_URL}/settings`, { headers }),
+    ]);
+
+    users.value = Array.isArray(usersResponse.data?.users) ? usersResponse.data.users : [];
+    applySignupSetting(settingsResponse.data || {});
   } catch (err) {
-    errorMessage.value = err.response?.data?.error || err.message || 'Failed to load users.';
+    errorMessage.value = err.response?.data?.error || err.message || 'Failed to load admin data.';
   } finally {
     loading.value = false;
   }
@@ -121,7 +169,7 @@ const elevateUser = async (userId) => {
         headers: getAuthHeaders(),
       },
     );
-    await loadUsers();
+    await loadAdminData();
   } catch (err) {
     errorMessage.value = err.response?.data?.error || err.message || 'Failed to elevate user.';
   } finally {
@@ -141,11 +189,31 @@ const demoteUser = async (userId) => {
         headers: getAuthHeaders(),
       },
     );
-    await loadUsers();
+    await loadAdminData();
   } catch (err) {
     errorMessage.value = err.response?.data?.error || err.message || 'Failed to demote user.';
   } finally {
     loadingUserId.value = null;
+  }
+};
+
+const toggleSignupEnabled = async () => {
+  settingsBusy.value = true;
+  errorMessage.value = '';
+
+  try {
+    const response = await axios.put(
+      `${API_URL}/settings/signup`,
+      { signup_enabled: !signupEnabled.value },
+      {
+        headers: getAuthHeaders(),
+      },
+    );
+    applySignupSetting(response.data || {});
+  } catch (err) {
+    errorMessage.value = err.response?.data?.error || err.message || 'Failed to update signup settings.';
+  } finally {
+    settingsBusy.value = false;
   }
 };
 
@@ -166,8 +234,14 @@ const getAdminActionLabel = (user) => {
   return 'Already admin';
 };
 
+const formatAuditDate = (value) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+};
+
 onMounted(() => {
-  loadUsers();
+  loadAdminData();
 });
 </script>
 
@@ -188,6 +262,47 @@ onMounted(() => {
   font-size: 14px;
 }
 
+.settings-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 16px 18px;
+  background: linear-gradient(135deg, rgba(248, 250, 252, 0.98), rgba(241, 245, 249, 0.95));
+  display: grid;
+  gap: 8px;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 16px;
+  color: #0f172a;
+}
+
+.settings-description {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.settings-state {
+  margin: 0;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.settings-meta {
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
 .status-message {
   margin: 0;
   font-size: 14px;
@@ -198,11 +313,45 @@ onMounted(() => {
   color: #dc2626;
 }
 
+.toggle-switch {
+  width: 58px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px;
+  background: #cbd5e1;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.toggle-switch.enabled {
+  background: #22c55e;
+}
+
+.toggle-switch.disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.toggle-thumb {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.16);
+  transition: transform 0.2s ease;
+}
+
+.toggle-switch.enabled .toggle-thumb {
+  transform: translateX(26px);
+}
+
 .users-table-wrap {
   border: 1px solid #e2e8f0;
   border-radius: 16px;
   overflow: auto;
-  background: #ffffff;
+  background: #f8fafc;
 }
 
 .users-table {
@@ -259,58 +408,125 @@ onMounted(() => {
   height: 40px;
   border: 0;
   border-radius: 12px;
-  color: #fff;
-  padding: 0 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  padding: 0 14px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.elevate-btn {
-  background: #4f46e5;
-  box-shadow: 0 10px 18px rgba(79, 70, 229, 0.2);
+.action-btn:disabled {
+  cursor: wait;
+  opacity: 0.7;
 }
 
-.elevate-btn:hover {
-  background: #6366f1;
+.elevate-btn {
+  background: #dcfce7;
+  color: #166534;
 }
 
 .demote-btn {
-  background: #dc2626;
-  box-shadow: 0 10px 18px rgba(220, 38, 38, 0.18);
-}
-
-.demote-btn:hover {
-  background: #ef4444;
-}
-
-.action-btn:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
+  background: #fee2e2;
+  color: #b91c1c;
 }
 
 .modal-footer {
-  padding: 0 24px 24px;
   display: flex;
   justify-content: flex-end;
+  padding: 0 24px 24px;
 }
 
 .secondary-btn {
   height: 40px;
   border-radius: 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #cbd5e1;
   background: #ffffff;
-  color: #475569;
+  color: #0f172a;
   padding: 0 16px;
-  font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.secondary-btn:hover {
+.admin-settings.dark .admin-copy,
+.admin-settings.dark .settings-description,
+.admin-settings.dark .settings-meta,
+.admin-settings.dark .role-note {
+  color: #94a3b8;
+}
+
+.admin-settings.dark .settings-card {
+  border-color: rgba(71, 85, 105, 0.72);
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.9));
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.08);
+}
+
+.admin-settings.dark .settings-title,
+.admin-settings.dark .settings-state {
+  color: #e2e8f0;
+}
+
+.admin-settings.dark .status-message {
+  color: #cbd5e1;
+}
+
+.admin-settings.dark .status-message.error {
+  color: #fca5a5;
+}
+
+.admin-settings.dark .toggle-switch {
+  background: rgba(71, 85, 105, 0.9);
+}
+
+.admin-settings.dark .toggle-switch.enabled {
+  background: #16a34a;
+}
+
+.admin-settings.dark .toggle-thumb {
   background: #f8fafc;
+}
+
+.admin-settings.dark .users-table-wrap {
+  border-color: rgba(71, 85, 105, 0.72);
+  background: #0f172a;
+}
+
+.admin-settings.dark .users-table th {
+  background: rgba(15, 23, 42, 0.95);
+  color: #94a3b8;
+  border-bottom-color: rgba(51, 65, 85, 0.9);
+}
+
+.admin-settings.dark .users-table td {
+  color: #e2e8f0;
+  border-bottom-color: rgba(51, 65, 85, 0.9);
+}
+
+.admin-settings.dark .empty-row {
+  color: #64748b;
+}
+
+.admin-settings.dark .role-pill {
+  background: rgba(71, 85, 105, 0.65);
+  color: #cbd5e1;
+}
+
+.admin-settings.dark .role-pill.admin {
+  background: rgba(79, 70, 229, 0.22);
+  color: #c4b5fd;
+}
+
+.admin-settings.dark .elevate-btn {
+  background: rgba(34, 197, 94, 0.18);
+  color: #86efac;
+}
+
+.admin-settings.dark .demote-btn {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+
+.admin-settings.dark .secondary-btn {
+  border-color: rgba(71, 85, 105, 0.72);
+  background: #0f172a;
+  color: #e2e8f0;
 }
 </style>
