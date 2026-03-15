@@ -24,9 +24,12 @@ import (
 func main() {
 	InitDB()
 	r := gin.Default()
+	allowedOrigins := allowedOriginPatterns()
 
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:5173"}, // Vue's default port
+		AllowOriginFunc: func(origin string) bool {
+			return originAllowed(origin, allowedOrigins)
+		},
 		AllowMethods:     []string{"POST", "GET", "OPTIONS", "PUT"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		ExposeHeaders:    []string{"Content-Length"},
@@ -60,6 +63,10 @@ func main() {
 	r.Run(":8081")
 }
 
+// configureStaticFrontend sets up the Gin router to serve a static frontend application if the distribution directory is found.
+// It serves files from the specified directory and falls back to index.html for SPA routing.
+// If the distribution directory is not found, it logs a message and does not configure static file serving.
+// The distribution directory can be specified via the FRONTEND_DIST_DIR environment variable, defaulting to "../frontend/dist".
 func configureStaticFrontend(r *gin.Engine) {
 	distDir := os.Getenv("FRONTEND_DIST_DIR")
 	if strings.TrimSpace(distDir) == "" {
@@ -105,4 +112,49 @@ func configureStaticFrontend(r *gin.Engine) {
 
 		c.File(indexPath)
 	})
+}
+
+// allowedOringPatterns reads the CORS_ALLOWED_ORIGINS environment variable and returns a slice of allowed origin patterns.
+// If the variable is not set or empty, it defaults to allowing localhost origins.
+// The patterns can include wildcards (e.g., http://*.example.com) to allow subdomains.
+func allowedOriginPatterns() []string {
+	raw := os.Getenv("CORS_ALLOWED_ORIGINS")
+	if strings.TrimSpace(raw) == "" {
+		return []string{"http://localhost:5173", "http://127.0.0.1:5173"}
+	}
+
+	parts := strings.Split(raw, ",")
+	patterns := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			patterns = append(patterns, part)
+		}
+	}
+
+	if len(patterns) == 0 {
+		return []string{"http://localhost:5173", "http://127.0.0.1:5173"}
+	}
+
+	return patterns
+}
+
+// originAllowed checks if the given origin matches any of the allowed origin patterns.
+// Patterns can be exact matches or include a wildcard (*) to allow subdomains (e.g., http://*.example.com).
+func originAllowed(origin string, patterns []string) bool {
+	for _, pattern := range patterns {
+		if strings.Contains(pattern, "*") {
+			prefix, suffix, _ := strings.Cut(pattern, "*")
+			if strings.HasPrefix(origin, prefix) && strings.HasSuffix(origin, suffix) {
+				return true
+			}
+			continue
+		}
+
+		if origin == pattern {
+			return true
+		}
+	}
+
+	return false
 }

@@ -9,6 +9,10 @@ import (
 
 const authUserClaimsKey = "auth_claims"
 
+// AuthMiddleware validates the Authorization bearer token on incoming requests.
+// If the token is valid, it stores the authenticated user's claims in the Gin
+// context for downstream handlers. If the header is missing, malformed, or the
+// token is invalid or expired, the request is aborted with HTTP 401.
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
@@ -34,6 +38,8 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
+// getAuthenticatedClaims retrieves JWT claims previously stored in the Gin
+// context by AuthMiddleware. It returns false if no authenticated claims are present.
 func getAuthenticatedClaims(c *gin.Context) (tokenClaims, bool) {
 	value, exists := c.Get(authUserClaimsKey)
 	if !exists {

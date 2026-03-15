@@ -11,11 +11,15 @@ import (
 
 var DB *sql.DB
 
+// InitDB initializes the database connection and creates necessary tables if they don't exist
 func InitDB() {
 	dbPath := "./data/auth.db"
 	initDBAtPath(dbPath)
 }
 
+// initDBAtPath initializes the database at the specified path, creating necessary tables and ensuring schema is up to date
+// This allows for flexibility in testing with different database files
+// The function automatically conducts database migrations.
 func initDBAtPath(dbPath string) {
 	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
 	if err != nil {
@@ -63,6 +67,8 @@ func initDBAtPath(dbPath string) {
 	DB.Exec("INSERT OR IGNORE INTO app_settings (key, value, updated_on) VALUES ('signup_enabled', 'true', CURRENT_TIMESTAMP)")
 }
 
+// ensureColumn checks if a specific column exists in a table, and if not, executes the provided ALTER TABLE statement to add it
+// This is a simple migration helper to ensure the database schema is up to date without needing a full migration framework
 func ensureColumn(tableName, columnName, alterSQL string) {
 	rows, err := DB.Query(fmt.Sprintf("PRAGMA table_info(%s)", tableName))
 	if err != nil {
