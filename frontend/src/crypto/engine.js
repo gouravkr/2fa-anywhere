@@ -4,18 +4,56 @@ const dec = new TextDecoder();
 export const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 export const b64ToBuf = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
-// Derive the Storage Key from password + salt
-export async function deriveStorageKey(password, saltBuf) {
+const PBKDF2_ITERATIONS = 600000;
+const PBKDF2_HASH = "SHA-256";
+const HKDF_HASH = "SHA-256";
+const EMPTY_HKDF_SALT = new Uint8Array();
+
+async function deriveRootSecret(password, saltBuf) {
   const baseKey = await window.crypto.subtle.importKey(
-    "raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]
+    "raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]
   );
-  return window.crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt: saltBuf, iterations: 600000, hash: "SHA-256" },
+
+  return window.crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: saltBuf, iterations: PBKDF2_ITERATIONS, hash: PBKDF2_HASH },
     baseKey,
+    256
+  );
+}
+
+async function deriveScopedKeyMaterial(rootSecret, infoLabel, usage) {
+  const rootKey = await window.crypto.subtle.importKey(
+    "raw",
+    rootSecret,
+    "HKDF",
+    false,
+    usage === "bits" ? ["deriveBits"] : ["deriveKey"]
+  );
+
+  const params = {
+    name: "HKDF",
+    hash: HKDF_HASH,
+    salt: EMPTY_HKDF_SALT,
+    info: enc.encode(infoLabel),
+  };
+
+  if (usage === "bits") {
+    return window.crypto.subtle.deriveBits(params, rootKey, 256);
+  }
+
+  return window.crypto.subtle.deriveKey(
+    params,
+    rootKey,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"]
   );
+}
+
+// Derive the Storage Key from password + salt
+export async function deriveStorageKey(password, saltBuf) {
+  const rootSecret = await deriveRootSecret(password, saltBuf);
+  return deriveScopedKeyMaterial(rootSecret, "storage-v1", "key");
 }
 
 // Encrypt any data (JSON or Key) with a given CryptoKey
@@ -42,15 +80,8 @@ export async function decryptData(b64Data, key) {
  * This ensures the server never sees the raw password.
  */
 export async function deriveAuthHash(password, saltBuf) {
-  const authKeyBase = await window.crypto.subtle.importKey(
-    "raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]
-  );
-
-  const authDerivedBits = await window.crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt: saltBuf, iterations: 600000, hash: "SHA-256" },
-    authKeyBase,
-    256
-  );
+  const rootSecret = await deriveRootSecret(password, saltBuf);
+  const authDerivedBits = await deriveScopedKeyMaterial(rootSecret, "auth-v1", "bits");
 
   return bufToB64(new Uint8Array(authDerivedBits));
 }
