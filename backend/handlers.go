@@ -109,6 +109,17 @@ func getSignupSetting() (AppSettingResponse, error) {
 	return setting, nil
 }
 
+// signUp godoc
+// @Summary Create a new user
+// @Description Creates a new user account
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param request body object true "Signup payload"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]string
+// @Failure 401 {object} map[string]string
+// @Router /api/v1/signup [post]
 func SignupHandler(c *gin.Context) {
 	hasAdmin, err := adminExists()
 	if err != nil {
@@ -171,6 +182,16 @@ func SignupHandler(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"message": "Account created"})
 }
 
+// GetSaltHandler godoc
+// @Summary Get KDF salt for a user
+// @Description Retrieves the KDF salt for a given email, used in client-side password hashing
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param email query string true "User email"
+// @Success 200 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Router /api/v1/salt [get]
 func GetSaltHandler(c *gin.Context) {
 	email := c.Query("email")
 	var salt string
@@ -238,6 +259,18 @@ func LoginHandler(c *gin.Context) {
 	})
 }
 
+// UpdateVaultHandler godoc
+// @Summary Update vault data
+// @Description Updates the encrypted vault data for the authenticated user
+// @Tags vault
+// @Accept json
+// @Produce json
+// @Param request body object true "Vault update payload"
+// @Success 200 {object} map[string]string
+// @Failure 400 {object} map[string]string
+// @Failure 401 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Router /api/v1/sync [post]
 func UpdateVaultHandler(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSyncRequestBytes)
 
@@ -280,6 +313,18 @@ func UpdateVaultHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Vault synced successfully"})
 }
 
+// UpdateSecurityHandler godoc
+// @Summary Update user security settings
+// @Description Updates the user's password and re-wraps the master key. Requires old password for verification.
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param request body object true "Security update payload"
+// @Success 200 {object} map[string]string
+// @Failure 400 {object} map[string]string
+// @Failure 401 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Router /api/v1/update-security [post]
 func UpdateSecurityHandler(c *gin.Context) {
 	var req SecurityUpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -349,6 +394,16 @@ func UpdateSecurityHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Security settings updated successfully"})
 }
 
+// ListUsersHandler godoc
+// @Summary List all users
+// @Description Retrieves a list of all user accounts (admin only)
+// @Tags admin
+// @Accept json
+// @Produce json
+// @Success 200 {object} map[string]interface{}
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Router /api/v1/users [get]
 func ListUsersHandler(c *gin.Context) {
 	_, status, err := requireAdminClaims(c)
 	if err != nil {
@@ -381,6 +436,19 @@ func ListUsersHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"users": users})
 }
 
+// ElevateUserHandler godoc
+// @Summary Elevate a user to admin
+// @Description Grants admin privileges to a user (admin only)
+// @Tags admin
+// @Accept json
+// @Produce json
+// @Param request body object true "User ID to elevate"
+// @Success 200 {object} map[string]string
+// @Failure 400 {object} map[string]string
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Router /api/v1/users/elevate [post]
 func ElevateUserHandler(c *gin.Context) {
 	_, status, err := requireAdminClaims(c)
 	if err != nil {
@@ -419,6 +487,19 @@ func ElevateUserHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "User elevated successfully"})
 }
 
+// DemoteUserHandler godoc
+// @Summary Demote an admin user
+// @Description Revokes admin privileges from a user (admin only)
+// @Tags admin
+// @Accept json
+// @Produce json
+// @Param request body object true "User ID to demote"
+// @Success 200 {object} map[string]string
+// @Failure 400 {object} map[string]string
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Failure 404 {object} map[string]string
+// @Router /api/v1/users/demote [post]
 func DemoteUserHandler(c *gin.Context) {
 	claims, status, err := requireAdminClaims(c)
 	if err != nil {
@@ -494,6 +575,16 @@ func requireAdminClaims(c *gin.Context) (tokenClaims, int, error) {
 	return claims, http.StatusOK, nil
 }
 
+// GetSettingsHandler godoc
+// @Summary Get application settings
+// @Description Retrieves current application settings (admin only)
+// @Tags admin
+// @Accept json
+// @Produce json
+// @Success 200 {object} map[string]interface{}
+// @Failure 401 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Router /api/v1/settings [get]
 func GetSettingsHandler(c *gin.Context) {
 	_, status, err := requireAdminClaims(c)
 	if err != nil {
@@ -545,7 +636,15 @@ func UpdateSignupSettingHandler(c *gin.Context) {
 	})
 }
 
-// check if any user exists in the system
+// CheckSetupHandler godoc
+// @Summary Check if initial setup is required
+// @Description Determines if an admin account exists and if signup is allowed, used to guide frontend setup flow
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Success 200 {object} map[string]interface{}
+// @Failure 500 {object} map[string]string
+// @Router /api/v1/check-setup [get]
 func CheckSetupHandler(c *gin.Context) {
 	hasAdmin, err := adminExists()
 	if err != nil {
@@ -563,6 +662,18 @@ func CheckSetupHandler(c *gin.Context) {
 	})
 }
 
+// RegisterHandler godoc
+// @Summary Register initial admin user
+// @Description Creates the first admin account using a one-time setup key. This endpoint is only accessible if no admin exists.
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param request body object true "Admin registration payload"
+// @Success 201 {object} map[string]interface{}
+// @Failure 400 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Failure 500 {object} map[string]string
+// @Router /api/v1/admin-signup [post]
 func RegisterHandler(c *gin.Context) {
 	var req SignupReq
 	if err := c.ShouldBindJSON(&req); err != nil {

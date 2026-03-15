@@ -14,6 +14,11 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
+
+	_ "2fa-backend/docs"
 )
 
 func main() {
@@ -35,6 +40,7 @@ func main() {
 		v1.POST("/login", LoginHandler)
 		v1.GET("/check-setup", CheckSetupHandler)
 		v1.POST("/admin-signup", RegisterHandler)
+		v1.GET("/docs/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 	}
 
 	authenticated := v1.Group("/")
