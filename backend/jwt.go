@@ -50,7 +50,12 @@ func generateJWT(userID int, isAdmin bool) (string, error) {
 	encodedClaims := base64.RawURLEncoding.EncodeToString(claimsJSON)
 	unsignedToken := encodedHeader + "." + encodedClaims
 
-	mac := hmac.New(sha256.New, []byte(getJWTSecret()))
+	secret, err := getJWTSecret()
+	if err != nil {
+		return "", err
+	}
+
+	mac := hmac.New(sha256.New, []byte(secret))
 	if _, err := mac.Write([]byte(unsignedToken)); err != nil {
 		return "", err
 	}
@@ -59,12 +64,12 @@ func generateJWT(userID int, isAdmin bool) (string, error) {
 	return unsignedToken + "." + signature, nil
 }
 
-func getJWTSecret() string {
+func getJWTSecret() (string, error) {
 	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {
-		panic("JWT_SECRET is not set")
+		return "", errors.New("JWT_SECRET is not set")
 	}
-	return secret
+	return secret, nil
 }
 
 func parseJWT(token string) (tokenClaims, error) {
@@ -75,8 +80,13 @@ func parseJWT(token string) (tokenClaims, error) {
 		return claims, errors.New("invalid token format")
 	}
 
+	secret, err := getJWTSecret()
+	if err != nil {
+		return claims, err
+	}
+
 	unsignedToken := parts[0] + "." + parts[1]
-	mac := hmac.New(sha256.New, []byte(getJWTSecret()))
+	mac := hmac.New(sha256.New, []byte(secret))
 	if _, err := mac.Write([]byte(unsignedToken)); err != nil {
 		return claims, err
 	}

@@ -1,3 +1,8 @@
+// @title Go 2FA API
+// @version 1.0
+// @description Backend API for the Go 2FA app
+// @BasePath /api/v1
+
 package main
 
 import (
@@ -35,6 +40,8 @@ func main() {
 	authenticated := v1.Group("/")
 	authenticated.Use(AuthMiddleware())
 	{
+		authenticated.GET("/settings", GetSettingsHandler)
+		authenticated.PUT("/settings/signup", UpdateSignupSettingHandler)
 		authenticated.POST("/users/demote", DemoteUserHandler)
 		authenticated.POST("/users/elevate", ElevateUserHandler)
 		authenticated.GET("/users", ListUsersHandler)
