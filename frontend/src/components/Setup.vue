@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import axios from 'axios';
-import { Sun, Moon, LockKeyhole } from "lucide-vue-next"; 
+import { Sun, Moon } from "lucide-vue-next"; 
 import {
   deriveAuthHash,
   deriveStorageKey,
@@ -9,6 +9,7 @@ import {
   bufToB64,
   encryptData,
 } from '../crypto/engine';
+import logoFull from '../assets/icons/logo_full.png';
 
 const email = ref('');
 const password = ref('');
@@ -85,11 +86,8 @@ const handleSignup = async () => {
 
     <div class="auth-shell">
       <div class="brand-block">
-        <div class="brand-icon-wrap">
-          <LockKeyhole class="brand-icon" aria-hidden="true" />
-        </div>
-        <h1>SecureAuth</h1>
-        <p>Enterprise Multi-Factor Authentication</p>
+        <img :src="logoFull" alt="2FA Anywhere" class="brand-logo" />
+        <p>Zero knowledge self-hosted Authenticator</p>
       </div>
 
       <div class="auth-card">
@@ -176,19 +174,11 @@ const handleSignup = async () => {
 
 .auth-shell { width: 100%; max-width: 460px; position: relative; z-index: 1; }
 .brand-block { text-align: center; margin-bottom: 32px; }
-.brand-icon-wrap {
-  width: 72px;
-  height: 72px;
-  margin: 0 auto 20px;
-  border-radius: 24px;
-  background: #4f46e5;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 20px 40px rgba(79, 70, 229, 0.35);
+.brand-logo {
+  display: block;
+  width: min(100%, 320px);
+  margin: 0 auto 12px;
 }
-
-.brand-icon { width: 40px; height: 40px; color: #fff; stroke: currentColor; }
-.brand-block h1 { margin: 0 0 8px; font-size: 2.3rem; color: #0f172a; }
 .brand-block p { margin: 0; color: #64748b; font-weight: 500; }
 
 .auth-card {
@@ -282,7 +272,6 @@ input:focus { border-color: #6366f1; box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.
 .auth-page.dark { background: #020617; }
 .auth-page.dark .theme-btn { background: #0f172a; border-color: #1e293b; color: #94a3b8; }
 .auth-page.dark .theme-btn:hover { color: #fff; }
-.auth-page.dark .brand-block h1 { color: #fff; }
 .auth-page.dark .brand-block p { color: #94a3b8; }
 .auth-page.dark .auth-card { background: #0f172a; border-color: #1e293b; }
 .auth-page.dark .mode-switch { background: #020617; }

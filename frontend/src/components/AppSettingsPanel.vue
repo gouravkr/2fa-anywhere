@@ -34,7 +34,7 @@
       <section>
         <h3>About</h3>
         <div class="about-box">
-          <p>SecureAuth Version 1.2.0</p>
+          <p>2FA Anywhere Version 1.2.0</p>
           <p>Built with end-to-end security principles.</p>
           <p>Data is stored locally using industry-standard encryption protocols.</p>
         </div>

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
-import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, LockKeyhole, Import, Download, Users } from 'lucide-vue-next';
+import { ShieldCheck, Settings, X, Sun, Moon, Search, Plus, LogOut, Pencil, Trash2, Eye, EyeClosed, Copy, CheckCheck, Frown, Import, Download, Users } from 'lucide-vue-next';
 import * as OTPAuth from 'otpauth';
 import { encryptData, decryptData } from '../crypto/engine';
 import axios from 'axios';
@@ -9,6 +9,8 @@ import AppSettingsPanel from './AppSettingsPanel.vue';
 import AddTokenModal from './AddTokenModal.vue';
 import BulkImport from './BulkImport.vue';
 import AdminSettings from './AdminSettings.vue';
+import logo from '../assets/icons/logo.png';
+import logoFull from '../assets/icons/logo_full.png';
 
 const props = defineProps(['session', 'onLogout']);
 
@@ -681,13 +683,9 @@ onBeforeUnmount(() => {
   <div class="dashboard-page" :class="{ dark: isDarkMode }">
     <header class="top-header">
       <div class="brand-wrap">
-        <div class="brand-icon-wrap">
-          <LockKeyhole class="brand-icon" aria-hidden="true" />
-        </div>
-        <div>
-          <h1 class="brand-title">SecureAuth</h1>
-          <p class="brand-subtitle">Enterprise MFA</p>
-        </div>
+        <img :src="logo" alt="2FA Anywhere" class="brand-logo brand-logo-compact" />
+        <img :src="logoFull" alt="2FA Anywhere" class="brand-logo brand-logo-full" />
+        
       </div>
 
       <div class="header-actions">
@@ -1028,21 +1026,19 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
-.brand-icon-wrap {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: #4f46e5;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 10px 20px rgba(49, 46, 129, 0.35);
+.brand-logo {
+  display: block;
+  flex-shrink: 0;
 }
 
-.brand-icon {
-  width: 24px;
-  height: 24px;
-  color: #ffffff;
-  stroke: currentColor;
+.brand-logo-compact {
+  width: 40px;
+  height: 40px;
+}
+
+.brand-logo-full {
+  width: auto;
+  height: 40px;
 }
 
 .brand-title {
@@ -1946,10 +1942,15 @@ onBeforeUnmount(() => {
     padding: 12px;
   }
 
+  .brand-logo-full,
   .brand-subtitle,
   .logout-btn span,
   .add-btn span {
     display: none;
+  }
+
+  .brand-logo-compact {
+    display: block;
   }
 
   .toolbar-inner {
@@ -1973,6 +1974,12 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 
+}
+
+@media (min-width: 641px) {
+  .brand-logo-compact {
+    display: none;
+  }
 }
 
 .modal-fade-enter-active,
