@@ -1,9 +1,11 @@
 package main
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +36,13 @@ type UserListItem struct {
 	IsAdmin bool   `json:"is_admin"`
 }
 
+type AppSettingResponse struct {
+	Key       string  `json:"key"`
+	Value     string  `json:"value"`
+	UpdatedBy *int    `json:"updated_by"`
+	UpdatedOn *string `json:"updated_on"`
+}
+
 const maxSyncRequestBytes int64 = 50 * 1024 * 1024
 
 func adminExists() (bool, error) {
@@ -43,6 +52,61 @@ func adminExists() (bool, error) {
 		return false, err
 	}
 	return count > 0, nil
+}
+
+func isSignupEnabled() (bool, error) {
+	var raw string
+	err := DB.QueryRow("SELECT value FROM app_settings WHERE key = 'signup_enabled'").Scan(&raw)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		return false, err
+	}
+
+	enabled, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		return false, err
+	}
+	return enabled, nil
+}
+
+func setSignupEnabled(enabled bool, updatedBy int) error {
+	_, err := DB.Exec(
+		`INSERT INTO app_settings (key, value, updated_by, updated_on)
+		 VALUES ('signup_enabled', ?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT(key) DO UPDATE SET
+		   value = excluded.value,
+		   updated_by = excluded.updated_by,
+		   updated_on = CURRENT_TIMESTAMP`,
+		strconv.FormatBool(enabled),
+		updatedBy,
+	)
+	return err
+}
+
+func getSignupSetting() (AppSettingResponse, error) {
+	var setting AppSettingResponse
+	var updatedBy sql.NullInt64
+	var updatedOn sql.NullString
+
+	err := DB.QueryRow(
+		"SELECT key, value, updated_by, updated_on FROM app_settings WHERE key = 'signup_enabled'",
+	).Scan(&setting.Key, &setting.Value, &updatedBy, &updatedOn)
+	if err != nil {
+		return setting, err
+	}
+
+	if updatedBy.Valid {
+		value := int(updatedBy.Int64)
+		setting.UpdatedBy = &value
+	}
+	if updatedOn.Valid {
+		value := updatedOn.String
+		setting.UpdatedOn = &value
+	}
+
+	return setting, nil
 }
 
 func SignupHandler(c *gin.Context) {
@@ -55,6 +119,15 @@ func SignupHandler(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Signup is disabled until an admin account is created."})
 		return
 	}
+	signupEnabled, err := isSignupEnabled()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+	if !signupEnabled {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Signup is currently disabled by the administrator."})
+		return
+	}
 
 	var req SignupReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -64,10 +137,17 @@ func SignupHandler(c *gin.Context) {
 
 	serverHash, _ := bcrypt.GenerateFromPassword([]byte(req.PasswordHash), bcrypt.DefaultCost)
 
+	tx, err := DB.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+
 	// Insert User
-	res, err := DB.Exec("INSERT INTO users (email, password_hash, kdf_salt) VALUES (?, ?, ?)",
+	res, err := tx.Exec("INSERT INTO users (email, password_hash, kdf_salt) VALUES (?, ?, ?)",
 		req.Email, string(serverHash), req.KdfSalt)
 	if err != nil {
+		tx.Rollback()
 		c.JSON(http.StatusConflict, gin.H{"error": "User already exists"})
 		return
 	}
@@ -75,8 +155,18 @@ func SignupHandler(c *gin.Context) {
 	userID, _ := res.LastInsertId()
 
 	// Create empty Vault with the Encrypted Master Key
-	_, err = DB.Exec("INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (?, ?, ?)",
+	_, err = tx.Exec("INSERT INTO vaults (user_id, encrypted_key, encrypted_data) VALUES (?, ?, ?)",
 		userID, req.EncryptedKey, "")
+	if err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create vault"})
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create account"})
+		return
+	}
 
 	c.JSON(http.StatusCreated, gin.H{"message": "Account created"})
 }
@@ -92,6 +182,17 @@ func GetSaltHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"kdf_salt": salt})
 }
 
+// LoginHandler godoc
+// @Summary Login user
+// @Description Authenticates a user and returns vault data plus JWT
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param request body object true "Login payload"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]string
+// @Failure 401 {object} map[string]string
+// @Router /api/v1/login [post]
 func LoginHandler(c *gin.Context) {
 	var req struct {
 		Email        string `json:"email"`
@@ -114,7 +215,10 @@ func LoginHandler(c *gin.Context) {
 
 	// Fetch Vault Data
 	var v Vault
-	DB.QueryRow("SELECT v.encrypted_key, v.encrypted_data, u.kdf_salt FROM vaults v join users u on v.user_id = u.id WHERE user_id = ?", userID).Scan(&v.EncryptedKey, &v.EncryptedData, &v.KdfSalt)
+	if err := DB.QueryRow("SELECT v.encrypted_key, v.encrypted_data, u.kdf_salt FROM vaults v join users u on v.user_id = u.id WHERE user_id = ?", userID).Scan(&v.EncryptedKey, &v.EncryptedData, &v.KdfSalt); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Vault not found"})
+		return
+	}
 
 	token, err := generateJWT(userID, isAdmin)
 	if err != nil {
@@ -390,6 +494,57 @@ func requireAdminClaims(c *gin.Context) (tokenClaims, int, error) {
 	return claims, http.StatusOK, nil
 }
 
+func GetSettingsHandler(c *gin.Context) {
+	_, status, err := requireAdminClaims(c)
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	signupSetting, err := getSignupSetting()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"signup_enabled": signupSetting.Value == "true",
+		"signup_setting": signupSetting,
+	})
+}
+
+func UpdateSignupSettingHandler(c *gin.Context) {
+	claims, status, err := requireAdminClaims(c)
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	var req struct {
+		SignupEnabled *bool `json:"signup_enabled" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := setSignupEnabled(*req.SignupEnabled, claims.UserID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update settings"})
+		return
+	}
+
+	signupSetting, err := getSignupSetting()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch updated settings"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"signup_enabled": *req.SignupEnabled,
+		"signup_setting": signupSetting,
+	})
+}
+
 // check if any user exists in the system
 func CheckSetupHandler(c *gin.Context) {
 	hasAdmin, err := adminExists()
@@ -397,7 +552,15 @@ func CheckSetupHandler(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"setup_required": !hasAdmin})
+	signupEnabled, err := isSignupEnabled()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"setup_required": !hasAdmin,
+		"signup_allowed": hasAdmin && signupEnabled,
+	})
 }
 
 func RegisterHandler(c *gin.Context) {

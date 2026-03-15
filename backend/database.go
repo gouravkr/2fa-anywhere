@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -12,13 +13,16 @@ var DB *sql.DB
 
 func InitDB() {
 	dbPath := "./data/auth.db"
+	initDBAtPath(dbPath)
+}
 
+func initDBAtPath(dbPath string) {
 	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
 	if err != nil {
 		panic("Failed to create data directory: " + err.Error())
 	}
 
-	DB, err = sql.Open("sqlite3", "./data/auth.db")
+	DB, err = sql.Open("sqlite3", dbPath)
 	if err != nil {
 		panic(err)
 	}
@@ -43,6 +47,49 @@ func InitDB() {
 		FOREIGN KEY(user_id) REFERENCES users(id)
 	)`
 
+	settingsTable := `CREATE TABLE IF NOT EXISTS app_settings(
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_by INTEGER,
+		updated_on DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY(updated_by) REFERENCES users(id)
+	)`
+
 	DB.Exec(userTable)
 	DB.Exec(vaultTable)
+	DB.Exec(settingsTable)
+	ensureColumn("app_settings", "updated_by", "ALTER TABLE app_settings ADD COLUMN updated_by INTEGER REFERENCES users(id)")
+	ensureColumn("app_settings", "updated_on", "ALTER TABLE app_settings ADD COLUMN updated_on DATETIME DEFAULT CURRENT_TIMESTAMP")
+	DB.Exec("INSERT OR IGNORE INTO app_settings (key, value, updated_on) VALUES ('signup_enabled', 'true', CURRENT_TIMESTAMP)")
+}
+
+func ensureColumn(tableName, columnName, alterSQL string) {
+	rows, err := DB.Query(fmt.Sprintf("PRAGMA table_info(%s)", tableName))
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var cid int
+		var name string
+		var dataType string
+		var notNull int
+		var defaultValue sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &pk); err != nil {
+			panic(err)
+		}
+		if name == columnName {
+			return
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		panic(err)
+	}
+
+	if _, err := DB.Exec(alterSQL); err != nil {
+		panic(err)
+	}
 }
