@@ -14,6 +14,8 @@ const email = ref('');
 const password = ref('');
 const message = ref('');
 const isDarkMode = ref(true);
+const signupAllowed = ref(true);
+const checkingSignup = ref(true);
 const API_URL = import.meta.env.VITE_API_BASE_URL;
 const emit = defineEmits(['success', 'go-login']);
 const THEME_STORAGE_KEY = 'zeropass_dashboard_theme';
@@ -35,9 +37,42 @@ onMounted(() => {
   } else {
     applyTheme(window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
+
+  checkSignupAvailability();
 });
 
+const checkSignupAvailability = async () => {
+  checkingSignup.value = true;
+  message.value = '';
+
+  try {
+    const response = await axios.get(`${API_URL}/check-setup`);
+    const setupRequired = Boolean(response.data?.setup_required);
+    const isAllowed = Boolean(response.data?.signup_allowed);
+
+    signupAllowed.value = !setupRequired && isAllowed;
+
+    if (setupRequired) {
+      message.value = 'Signup is unavailable until an administrator completes initial setup.';
+      return;
+    }
+
+    if (!isAllowed) {
+      message.value = 'Signup is currently disabled by the administrator.';
+    }
+  } catch (err) {
+    signupAllowed.value = false;
+    message.value = err.response?.data?.error || 'Unable to verify whether signup is available right now.';
+  } finally {
+    checkingSignup.value = false;
+  }
+};
+
 const handleSignup = async () => {
+  if (!signupAllowed.value) {
+    return;
+  }
+
   try {
     const salt = window.crypto.getRandomValues(new Uint8Array(16));
 
@@ -66,7 +101,7 @@ const handleSignup = async () => {
     message.value = 'Account created successfully!';
     emit('success');
   } catch (err) {
-    message.value = 'Signup failed.';
+    message.value = err.response?.data?.error || 'Signup failed.';
   }
 };
 </script>
@@ -99,14 +134,16 @@ const handleSignup = async () => {
         <form @submit.prevent="handleSignup" class="auth-form">
           <div>
             <label>User ID</label>
-            <input v-model="email" type="email" required placeholder="Enter your email" />
+            <input v-model="email" type="email" required placeholder="Enter your email" :disabled="checkingSignup || !signupAllowed" />
           </div>
           <div>
             <label>Password</label>
-            <input v-model="password" type="password" required placeholder="Choose a strong password" />
+            <input v-model="password" type="password" required placeholder="Choose a strong password" :disabled="checkingSignup || !signupAllowed" />
           </div>
           <p v-if="message" class="notice" :class="{ ok: message.includes('success') }">{{ message }}</p>
-          <button type="submit" class="submit-btn">Create Account</button>
+          <button type="submit" class="submit-btn" :disabled="checkingSignup || !signupAllowed">
+            {{ checkingSignup ? 'Checking availability...' : 'Create Account' }}
+          </button>
         </form>
       </div>
 
